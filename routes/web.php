@@ -1,8 +1,10 @@
 <?php
 
+use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\PlaceholderController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\SupplierController;
 use Illuminate\Support\Facades\Route;
 
 // Portfolio demo: land straight on the dashboard (guests go to login).
@@ -11,18 +13,24 @@ Route::redirect('/', '/dashboard')->name('home');
 Route::middleware(['auth'])->group(function () {
     Route::get('dashboard', DashboardController::class)->name('dashboard');
 
-    // Products: everyone can read; viewer is blocked server-side on writes.
-    Route::get('products', [ProductController::class, 'index'])->name('products.index');
-    Route::middleware('can.write')->group(function () {
-        Route::get('products/create', [ProductController::class, 'create'])->name('products.create');
-        Route::post('products', [ProductController::class, 'store'])->name('products.store');
-        Route::get('products/{product}/edit', [ProductController::class, 'edit'])->name('products.edit');
-        Route::put('products/{product}', [ProductController::class, 'update'])->name('products.update');
-        Route::delete('products/{product}', [ProductController::class, 'destroy'])->name('products.destroy');
-    });
+    // Everyone can read; viewer is blocked server-side on writes (can.write).
+    foreach ([
+        'products' => [ProductController::class, 'product'],
+        'customers' => [CustomerController::class, 'customer'],
+        'suppliers' => [SupplierController::class, 'supplier'],
+    ] as $section => [$controller, $param]) {
+        Route::get($section, [$controller, 'index'])->name($section . '.index');
+        Route::middleware('can.write')->group(function () use ($section, $controller, $param) {
+            Route::get("{$section}/create", [$controller, 'create'])->name($section . '.create');
+            Route::post($section, [$controller, 'store'])->name($section . '.store');
+            Route::get("{$section}/{{$param}}/edit", [$controller, 'edit'])->name($section . '.edit');
+            Route::put("{$section}/{{$param}}", [$controller, 'update'])->name($section . '.update');
+            Route::delete("{$section}/{{$param}}", [$controller, 'destroy'])->name($section . '.destroy');
+        });
+    }
 
     // Tables/models exist; UI arrives in later build sessions (see README).
-    foreach (['customers', 'suppliers', 'purchase-orders', 'sales-orders', 'invoices'] as $section) {
+    foreach (['purchase-orders', 'sales-orders', 'invoices'] as $section) {
         Route::get($section, fn () => app(PlaceholderController::class)($section))->name($section . '.index');
     }
 });

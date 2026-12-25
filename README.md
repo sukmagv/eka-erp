@@ -11,7 +11,7 @@ Built as a portfolio piece — one believable business loop, end to end:
 - **Laravel 12** (PHP 8.2+) — backend, auth, Eloquent
 - **Inertia.js 2 + React 19 + TypeScript** — frontend, no separate API to maintain
 - **Tailwind CSS 4** — styling
-- **SQLite** by default (zero setup); MySQL config documented in `.env.example`
+- **MySQL** by default (via FlyEnv on Windows); SQLite kept as a commented fallback in `.env.example`
 
 ## Demo accounts
 
@@ -25,47 +25,53 @@ Seeded by `php artisan migrate:fresh --seed`. Password for all: `password`
 
 The login page shows these too, so a reviewer can get in without reading this file.
 
-## Run it on Windows (PowerShell)
+## Run it on Windows (FlyEnv + PowerShell)
 
 ### Prerequisites
 
-Easiest route: install **[Laravel Herd for Windows](https://herd.laravel.com/windows)** —
-it bundles PHP and Composer and serves Laravel sites automatically.
-You still need Node.js for the frontend build.
+- **[FlyEnv](https://flyenv.com)** with **PHP 8.2+** and **MySQL** installed
+  in it (this project is developed on FlyEnv, PHP 8.5, MySQL, virtual host)
+- **Node.js 20+** for the frontend build (`winget install OpenJS.NodeJS.LTS`)
+- Composer (bundled with FlyEnv's PHP, or `winget install Composer.Composer`)
 
-Or install the pieces yourself with winget:
-
-```powershell
-winget install PHP.PHP.8.3
-winget install Composer.Composer
-winget install OpenJS.NodeJS.LTS
-```
-
-Close and reopen PowerShell afterwards so `php`, `composer` and `npm` are on your PATH.
-Check with `php -v`, `composer --version`, `node -v`.
+Check versions in PowerShell: `php -v`, `composer --version`, `node -v`.
 
 ### Setup
 
-If you received the project as a zip:
+1. In FlyEnv, **start the MySQL service**, open its **Manage** interface and
+   create a database named `erp_dummy` with charset `utf8mb4`.
+2. Clone the repo (or unzip it) and install dependencies:
 
 ```powershell
-Expand-Archive .\erp-dummy.zip -DestinationPath .
-cd erp-dummy
-```
-
-Then install dependencies and prepare the app:
-
-```powershell
+git clone https://github.com/sukmagv/eka-erp.git
+cd eka-erp
 composer install
 npm install
 Copy-Item .env.example .env
 php artisan key:generate
-New-Item -ItemType File database\database.sqlite
+```
+
+3. Check the `DB_*` lines in `.env` match your FlyEnv MySQL. The defaults in
+   `.env.example` are `DB_DATABASE=erp_dummy`, `DB_USERNAME=root`,
+   `DB_PASSWORD=root` (FlyEnv's fresh-install root password — use yours if
+   you changed it).
+4. Create the tables + demo data and build the frontend:
+
+```powershell
 php artisan migrate:fresh --seed
 npm run build
 ```
 
 ### Run
+
+Either serve it through a **FlyEnv virtual host**:
+
+- Add a site in FlyEnv pointing at this project, with the document root set
+  to the project's **`public`** folder (not the project root).
+- Set `APP_URL` in `.env` to the vhost URL, e.g. `APP_URL=http://eka-erp.test`.
+- Make sure the MySQL service is running, then open the vhost URL.
+
+Or use Laravel's built-in server:
 
 ```powershell
 php artisan serve
@@ -74,7 +80,7 @@ php artisan serve
 Open <http://127.0.0.1:8000> and log in with a demo account above.
 
 For frontend development with hot reload, run this in a **second** PowerShell
-terminal (in the same folder) while `php artisan serve` keeps running:
+terminal (in the same folder):
 
 ```powershell
 npm run dev
@@ -89,23 +95,25 @@ php artisan migrate:fresh --seed # reset the database to demo data
 
 ## Run it on macOS / Linux
 
+With MySQL running locally and an empty `erp_dummy` database created:
+
 ```bash
 composer install
 npm install
-cp .env.example .env
+cp .env.example .env   # adjust DB_* if your MySQL user/password differ
 php artisan key:generate
-touch database/database.sqlite
 php artisan migrate:fresh --seed
 npm run build
 php artisan serve
 ```
 
-## Using MySQL instead of SQLite
+## SQLite fallback (no MySQL)
 
-Create a database (e.g. `eka_erp`), then in `.env` comment out
-`DB_CONNECTION=sqlite` and uncomment the `DB_CONNECTION=mysql` block
-(host, port, database, username, password — see `.env.example`).
-Then run `php artisan migrate:fresh --seed` again.
+In `.env`, comment out the `DB_CONNECTION=mysql` block and uncomment
+`DB_CONNECTION=sqlite` (see `.env.example`), create the database file
+(`New-Item -ItemType File database\database.sqlite` on Windows,
+`touch database/database.sqlite` on macOS/Linux), then run
+`php artisan migrate:fresh --seed` again.
 
 ## Architecture notes
 
@@ -145,9 +153,9 @@ Mie Instan Goreng, Minimarket Cahaya, Kafe Senja…), prices in Rupiah,
 exactly two products below reorder level so the low-stock alert has something
 to show. Re-running the seeder is idempotent.
 
-## What's built so far (sessions 1–3)
+## What's built so far (sessions 1–4)
 
-- [x] Scaffold: Laravel + Inertia + React + Tailwind, SQLite, auth
+- [x] Scaffold: Laravel + Inertia + React + Tailwind, MySQL, auth
 - [x] Roles (admin/staff/viewer) + read-only viewer enforcement
 - [x] App layout with sidebar (Dashboard, Products, Customers, Suppliers,
       Purchase Orders, Sales Orders, Invoices)
@@ -159,15 +167,17 @@ to show. Re-running the seeder is idempotent.
       recent stock movements — all derived
 - [x] Products: search + pagination, derived stock, low-stock badge,
       create/edit/delete (admin/staff only), opening stock as a movement
+- [x] Customers & Suppliers: search + pagination, order counts,
+      create/edit/delete (admin/staff only); records with existing orders
+      cannot be deleted (friendly error, history stays intact)
 - [x] Seeders + demo accounts + tests
 
-Customers, Suppliers, Purchase Orders, Sales Orders and Invoices currently
-show clearly-marked placeholder pages — their tables, models and seed data
-already exist; the UI is the next sessions.
+Purchase Orders, Sales Orders and Invoices currently show clearly-marked
+placeholder pages — their tables, models and seed data already exist; the
+UI is the next sessions.
 
 ## Next build sessions
 
-4. Customers & suppliers CRUD (+ search)
 5. Stock movements: product stock history page
 6. Purchase orders: create with line items, totals
 7. Confirm PO → stock in + movement rows; cancel → reversal
