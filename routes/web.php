@@ -29,6 +29,12 @@ Route::middleware(['auth'])->group(function () {
         });
     }
 
+    // Product detail + stock movement history (session 5). Defined after the
+    // loop so GET products/create still wins over products/{product}.
+    Route::get('products/{product}', [ProductController::class, 'show'])->name('products.show');
+    Route::post('products/{product}/adjustments', [ProductController::class, 'storeAdjustment'])
+        ->middleware('can.write')->name('products.adjustments.store');
+
     // Tables/models exist; UI arrives in later build sessions (see README).
     foreach (['purchase-orders', 'sales-orders', 'invoices'] as $section) {
         Route::get($section, fn () => app(PlaceholderController::class)($section))->name($section . '.index');

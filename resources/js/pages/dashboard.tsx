@@ -133,7 +133,9 @@ export default function Dashboard({ stats, lowStock, revenueByMonth, recentSales
                                 {lowStock.map((p) => (
                                     <li key={p.id} className="flex items-center justify-between py-3 text-sm">
                                         <span>
-                                            <span className="font-medium">{p.name}</span>
+                                            <Link href={`/products/${p.id}`} className="font-medium hover:text-emerald-700 hover:underline">
+                                                {p.name}
+                                            </Link>
                                             <span className="text-muted-foreground block">
                                                 Sisa {p.current_stock} · batas {p.reorder_level}
                                             </span>

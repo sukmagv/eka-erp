@@ -4,7 +4,7 @@ import { formatRupiah } from '@/lib/format';
 import AppLayout from '@/layouts/app-layout';
 import { type SharedData } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { History, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 
 interface Product {
@@ -92,14 +92,18 @@ export default function ProductsIndex({ products, filters, canWrite }: Props) {
                                 <th className="px-4 py-3 text-right font-semibold">Selling price</th>
                                 <th className="px-4 py-3 text-right font-semibold">Stock</th>
                                 <th className="px-4 py-3 font-semibold">Status</th>
-                                {canWrite && <th className="px-4 py-3 text-right font-semibold">Actions</th>}
+                                <th className="px-4 py-3 text-right font-semibold">Actions</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y">
                             {products.data.map((product) => (
                                 <tr key={product.id}>
                                     <td className="px-4 py-3 font-mono text-xs">{product.sku}</td>
-                                    <td className="px-4 py-3 font-medium">{product.name}</td>
+                                    <td className="px-4 py-3 font-medium">
+                                        <Link href={`/products/${product.id}`} className="hover:text-emerald-700 hover:underline">
+                                            {product.name}
+                                        </Link>
+                                    </td>
                                     <td className="px-4 py-3">{product.category?.name ?? '—'}</td>
                                     <td className="px-4 py-3 text-right">{formatRupiah(product.cost_price)}</td>
                                     <td className="px-4 py-3 text-right">{formatRupiah(product.selling_price)}</td>
@@ -113,20 +117,32 @@ export default function ProductsIndex({ products, filters, canWrite }: Props) {
                                             <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">OK</span>
                                         )}
                                     </td>
-                                    {canWrite && (
-                                        <td className="px-4 py-3">
-                                            <div className="flex justify-end gap-1">
-                                                <Button variant="ghost" size="sm" asChild>
-                                                    <Link href={`/products/${product.id}/edit`} aria-label={`Edit ${product.sku}`}>
-                                                        <Pencil className="size-4" />
-                                                    </Link>
-                                                </Button>
-                                                <Button variant="ghost" size="sm" onClick={() => destroy(product)} aria-label={`Delete ${product.sku}`}>
-                                                    <Trash2 className="size-4 text-red-600" />
-                                                </Button>
-                                            </div>
-                                        </td>
-                                    )}
+                                    <td className="px-4 py-3">
+                                        <div className="flex justify-end gap-1">
+                                            <Button variant="ghost" size="sm" asChild>
+                                                <Link href={`/products/${product.id}`} aria-label={`Stock history for ${product.sku}`}>
+                                                    <History className="size-4" />
+                                                </Link>
+                                            </Button>
+                                            {canWrite && (
+                                                <>
+                                                    <Button variant="ghost" size="sm" asChild>
+                                                        <Link href={`/products/${product.id}/edit`} aria-label={`Edit ${product.sku}`}>
+                                                            <Pencil className="size-4" />
+                                                        </Link>
+                                                    </Button>
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        onClick={() => destroy(product)}
+                                                        aria-label={`Delete ${product.sku}`}
+                                                    >
+                                                        <Trash2 className="size-4 text-red-600" />
+                                                    </Button>
+                                                </>
+                                            )}
+                                        </div>
+                                    </td>
                                 </tr>
                             ))}
                             {products.data.length === 0 && (

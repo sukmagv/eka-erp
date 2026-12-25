@@ -153,7 +153,7 @@ Mie Instan Goreng, Minimarket Cahaya, Kafe Senja…), prices in Rupiah,
 exactly two products below reorder level so the low-stock alert has something
 to show. Re-running the seeder is idempotent.
 
-## What's built so far (sessions 1–4)
+## What's built so far (sessions 1–5)
 
 - [x] Scaffold: Laravel + Inertia + React + Tailwind, MySQL, auth
 - [x] Roles (admin/staff/viewer) + read-only viewer enforcement
@@ -170,6 +170,9 @@ to show. Re-running the seeder is idempotent.
 - [x] Customers & Suppliers: search + pagination, order counts,
       create/edit/delete (admin/staff only); records with existing orders
       cannot be deleted (friendly error, history stays intact)
+- [x] Product detail: stock movement history with running balance,
+      type filter, PO/SO reference codes, and manual stock adjustments
+      (admin/staff only; adjustments cannot drive stock negative)
 - [x] Seeders + demo accounts + tests
 
 Purchase Orders, Sales Orders and Invoices currently show clearly-marked
@@ -178,7 +181,6 @@ UI is the next sessions.
 
 ## Next build sessions
 
-5. Stock movements: product stock history page
 6. Purchase orders: create with line items, totals
 7. Confirm PO → stock in + movement rows; cancel → reversal
 8. Sales orders: create with line items, totals
