@@ -153,7 +153,7 @@ Mie Instan Goreng, Minimarket Cahaya, Kafe Senja…), prices in Rupiah,
 exactly two products below reorder level so the low-stock alert has something
 to show. Re-running the seeder is idempotent.
 
-## What's built so far (sessions 1–8)
+## What's built so far (sessions 1–9)
 
 - [x] Scaffold: Laravel + Inertia + React + Tailwind, MySQL, auth
 - [x] Roles (admin/staff/viewer) + read-only viewer enforcement
@@ -187,6 +187,12 @@ to show. Re-running the seeder is idempotent.
       price defaults to the product's selling price, current stock shown
       as a hint — a draft may exceed it), auto-generated `SO-YYYY-NNN`
       codes, totals always computed server-side from the items
+- [x] Sales order lifecycle: confirming a draft issues stock (one `out`
+      movement per line item) with oversell protection — every line is
+      checked against derived stock first, and if any is short the whole
+      confirmation is refused with a clear error and nothing moves;
+      completing is status-only, cancelling a confirmed order writes
+      reversal movements; non-draft orders are locked for editing
 - [x] Seeders + demo accounts + tests
 
 Invoices currently shows a clearly-marked placeholder page — its table,
@@ -194,7 +200,6 @@ model and seed data already exist; the UI is session 10.
 
 ## Next build sessions
 
-9. Confirm SO → stock out, block overselling with a clear error
 10. Invoices from sales orders; record payments; paid/partial/unpaid
 11. Dashboard polish (chart, filters)
 12. CSV export + polish pass (empty states, loading, error messages)
@@ -215,4 +220,4 @@ Scoping is a skill — v1 is one finished loop, not a half-built giant.
 5. Back to dashboard: numbers moved. "Everything is derived from
    stock_movements and payments — nothing is hardcoded."
 
-(Steps 2–3 work now in draft form; confirming a sales order and step 4 arrive with sessions 9–10.)
+(Steps 2–3 work now; step 4 arrives with session 10.)

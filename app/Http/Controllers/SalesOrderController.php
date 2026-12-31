@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Customer;
 use App\Models\Product;
 use App\Models\SalesOrder;
+use App\Models\StockMovement;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -14,13 +15,20 @@ use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Sales orders (session 8: draft stage; session 9 adds confirm/cancel).
+ * Sales orders (sessions 8–9).
  *
- * Drafts can be created, edited and deleted, and move no stock. A draft
- * may exceed current stock — the form only shows stock as a hint; the
- * oversell block belongs to confirmation (session 9), when stock would
- * actually leave. The total is always computed server-side from the line
- * items; any client-sent total/status/code is ignored.
+ * Drafts can be created, edited and deleted, and move no stock; a draft
+ * may exceed current stock (the form only shows stock as a hint).
+ * Confirming a draft is where overselling is blocked: every line is
+ * checked against derived stock first, and only then does stock leave,
+ * one `out` stock_movement per line item (stock is derived from
+ * movements, never a column). Completing a confirmed order changes only
+ * the status; cancelling a confirmed order writes reversal `in`
+ * movements. Every transition runs in a transaction with the SO row
+ * locked and the status re-checked inside the lock, so a double click
+ * or a second tab can never move stock twice. The total is always
+ * computed server-side from the line items; any client-sent
+ * total/status/code is ignored.
  */
 class SalesOrderController extends Controller
 {
@@ -130,6 +138,121 @@ class SalesOrderController extends Controller
             ->with('success', "Draft sales order {$code} deleted.");
     }
 
+    /**
+     * Confirm a draft: oversell check first, then stock goes out.
+     *
+     * Every line is checked against derived current stock before anything
+     * moves; if any line is short, the whole confirmation is refused —
+     * status stays draft, zero movements, nothing changes (atomic).
+     */
+    public function confirm(Request $request, SalesOrder $salesOrder): RedirectResponse
+    {
+        [$ok, $message] = DB::transaction(function () use ($request, $salesOrder) {
+            // Lock + re-read inside the transaction: a double click or a
+            // second tab sees the new status and cannot take stock twice.
+            $order = SalesOrder::whereKey($salesOrder->id)->lockForUpdate()->firstOrFail();
+
+            if ($order->status !== 'draft') {
+                return [false, "{$order->code} is already {$order->status} and cannot be confirmed again. No stock was moved."];
+            }
+
+            $order->load(['items.product', 'customer:id,name']);
+            // Lock product rows (in id order) so a concurrent adjustment or
+            // order confirmation can't change stock between check and move.
+            Product::whereIn('id', $order->items->pluck('product_id'))
+                ->orderBy('id')->lockForUpdate()->get();
+
+            $shortfalls = [];
+            foreach ($order->items as $item) {
+                $available = (int) $item->product->stockMovements()->sum('quantity');
+                if ($available < $item->quantity) {
+                    $shortfalls[] = "{$item->product->name}: {$item->quantity} requested, {$available} available";
+                }
+            }
+            if ($shortfalls !== []) {
+                return [false, "Cannot confirm {$order->code}: not enough stock — ".implode('; ', $shortfalls)
+                    .'. Nothing was changed and the order stays draft. Edit the quantities or receive more stock first.'];
+            }
+
+            foreach ($order->items as $item) {
+                StockMovement::create([
+                    'product_id' => $item->product_id,
+                    'type' => 'out',
+                    'quantity' => -$item->quantity,
+                    'reference_type' => 'sales_order',
+                    'reference_id' => $order->id,
+                    'note' => "{$order->code} confirmed — {$order->customer->name}",
+                    'created_by' => $request->user()->id,
+                ]);
+            }
+            $order->update(['status' => 'confirmed']);
+
+            return [true, "{$order->code} confirmed — stock issued and movement rows logged."];
+        });
+
+        return redirect()->route('sales-orders.show', $salesOrder)
+            ->with($ok ? 'success' : 'error', $message);
+    }
+
+    /** Complete a confirmed order: status only, stock already left. */
+    public function complete(SalesOrder $salesOrder): RedirectResponse
+    {
+        [$ok, $message] = DB::transaction(function () use ($salesOrder) {
+            $order = SalesOrder::whereKey($salesOrder->id)->lockForUpdate()->firstOrFail();
+
+            if ($order->status !== 'confirmed') {
+                return [false, "{$order->code} is {$order->status} and cannot be completed. Only confirmed sales orders can be completed."];
+            }
+
+            $order->update(['status' => 'completed']);
+
+            return [true, "{$order->code} completed."];
+        });
+
+        return redirect()->route('sales-orders.show', $salesOrder)
+            ->with($ok ? 'success' : 'error', $message);
+    }
+
+    /**
+     * Cancel a draft (no stock effect) or a confirmed order (reversal `in`
+     * movements putting the issued stock back).
+     */
+    public function cancel(Request $request, SalesOrder $salesOrder): RedirectResponse
+    {
+        [$ok, $message] = DB::transaction(function () use ($request, $salesOrder) {
+            $order = SalesOrder::whereKey($salesOrder->id)->lockForUpdate()->firstOrFail();
+
+            if ($order->status === 'draft') {
+                $order->update(['status' => 'cancelled']);
+
+                return [true, "Draft {$order->code} cancelled. No stock had moved."];
+            }
+
+            if ($order->status !== 'confirmed') {
+                return [false, "{$order->code} is {$order->status} and cannot be cancelled."];
+            }
+
+            $order->load('items');
+            foreach ($order->items as $item) {
+                StockMovement::create([
+                    'product_id' => $item->product_id,
+                    'type' => 'in',
+                    'quantity' => $item->quantity,
+                    'reference_type' => 'sales_order',
+                    'reference_id' => $order->id,
+                    'note' => "{$order->code} cancelled — stock reversal",
+                    'created_by' => $request->user()->id,
+                ]);
+            }
+            $order->update(['status' => 'cancelled']);
+
+            return [true, "{$order->code} cancelled — issued stock returned with movement rows."];
+        });
+
+        return redirect()->route('sales-orders.show', $salesOrder)
+            ->with($ok ? 'success' : 'error', $message);
+    }
+
     private function notDraftRedirect(SalesOrder $salesOrder, string $verb): RedirectResponse
     {
         return redirect()->route('sales-orders.show', $salesOrder)->with(
@@ -144,7 +267,7 @@ class SalesOrderController extends Controller
         return [
             'customers' => Customer::orderBy('name')->get(['id', 'name']),
             // current_stock rides along as a hint only — drafts may exceed
-            // it; overselling is blocked at confirmation (session 9).
+            // it; overselling is blocked at confirmation.
             'products' => Product::withCurrentStock()->orderBy('name')
                 ->get(['id', 'sku', 'name', 'selling_price', 'reorder_level']),
         ];

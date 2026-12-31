@@ -54,6 +54,13 @@ Route::middleware(['auth'])->group(function () {
     // GET sales-orders/create still wins over sales-orders/{salesOrder}.
     Route::get('sales-orders/{salesOrder}', [SalesOrderController::class, 'show'])->name('sales-orders.show');
 
+    // Sales order lifecycle (session 9): confirm moves stock out with
+    // oversell protection, cancel reverses it, complete is status-only.
+    foreach (['confirm', 'complete', 'cancel'] as $action) {
+        Route::post("sales-orders/{salesOrder}/{$action}", [SalesOrderController::class, $action])
+            ->middleware('can.write')->name("sales-orders.{$action}");
+    }
+
     // Tables/models exist; UI arrives in later build sessions (see README).
     foreach (['invoices'] as $section) {
         Route::get($section, fn () => app(PlaceholderController::class)($section))->name($section . '.index');

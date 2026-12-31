@@ -163,7 +163,7 @@ export default function SalesOrderForm({ customers, products, salesOrder }: Prop
                                                 <p className={`mt-1 text-xs ${over ? 'font-medium text-amber-700' : 'text-muted-foreground'}`}>
                                                     Current stock: {product.current_stock}
                                                     {over &&
-                                                        ' — quantity exceeds stock. The draft can still be saved; confirming will be blocked until stock is enough (session 9).'}
+                                                        ' — quantity exceeds stock. The draft can still be saved; confirming will be blocked until stock is enough.'}
                                                 </p>
                                             );
                                         })()}
@@ -249,7 +249,7 @@ export default function SalesOrderForm({ customers, products, salesOrder }: Prop
             <p className="text-muted-foreground text-sm">
                 {isEdit
                     ? 'Saving keeps this order as a draft — stock does not move yet.'
-                    : 'The order is saved as a draft with an auto-generated code (SO-YYYY-NNN). Stock moves only when it is confirmed (session 9).'}
+                    : 'The order is saved as a draft with an auto-generated code (SO-YYYY-NNN). Stock moves only when it is confirmed.'}
             </p>
 
             <div className="flex gap-2">

@@ -3,7 +3,7 @@ import AppLayout from '@/layouts/app-layout';
 import { formatRupiah } from '@/lib/format';
 import { type SharedData } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { ArrowLeft, Pencil, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ban, CheckCircle2, PackageMinus, Pencil, Trash2 } from 'lucide-react';
 import StatusBadge, { formatOrderDate, type SalesOrderStatus } from './status-badge';
 
 interface Props {
@@ -29,10 +29,37 @@ interface Props {
 export default function SalesOrderShow({ salesOrder, canWrite }: Props) {
     const { flash } = usePage<SharedData>().props;
     const isDraft = salesOrder.status === 'draft';
+    const isConfirmed = salesOrder.status === 'confirmed';
+    const totalQty = salesOrder.items.reduce((sum, item) => sum + item.quantity, 0);
 
     const destroy = () => {
         if (confirm(`Delete draft ${salesOrder.code}? This cannot be undone.`)) {
             router.delete(`/sales-orders/${salesOrder.id}`);
+        }
+    };
+
+    const confirmOrder = () => {
+        if (
+            confirm(
+                `Confirm ${salesOrder.code}? Stock will decrease by ${totalQty} unit(s) across ${salesOrder.items.length} product(s), with movement rows logged. If any product does not have enough stock, the whole confirmation is refused. The order can no longer be edited.`,
+            )
+        ) {
+            router.post(`/sales-orders/${salesOrder.id}/confirm`);
+        }
+    };
+
+    const completeOrder = () => {
+        if (confirm(`Complete ${salesOrder.code}? Stock already left at confirmation, so nothing moves — this just closes the order.`)) {
+            router.post(`/sales-orders/${salesOrder.id}/complete`);
+        }
+    };
+
+    const cancelOrder = () => {
+        const message = isDraft
+            ? `Cancel draft ${salesOrder.code}? No stock has moved, so nothing else changes.`
+            : `Cancel ${salesOrder.code}? The issued stock (${totalQty} unit(s)) will be returned with movement rows.`;
+        if (confirm(message)) {
+            router.post(`/sales-orders/${salesOrder.id}/cancel`);
         }
     };
 
@@ -62,15 +89,30 @@ export default function SalesOrderShow({ salesOrder, canWrite }: Props) {
                             {salesOrder.creator && <> · Created by {salesOrder.creator.name}</>}
                         </p>
                     </div>
-                    {canWrite && isDraft && (
+                    {canWrite && (isDraft || isConfirmed) && (
                         <div className="flex flex-wrap gap-2">
-                            <Button variant="outline" asChild>
-                                <Link href={`/sales-orders/${salesOrder.id}/edit`}>
-                                    <Pencil className="size-4" /> Edit draft
-                                </Link>
-                            </Button>
-                            <Button variant="outline" onClick={destroy}>
-                                <Trash2 className="size-4 text-red-600" /> Delete draft
+                            {isDraft && (
+                                <>
+                                    <Button onClick={confirmOrder}>
+                                        <PackageMinus className="size-4" /> Confirm order
+                                    </Button>
+                                    <Button variant="outline" asChild>
+                                        <Link href={`/sales-orders/${salesOrder.id}/edit`}>
+                                            <Pencil className="size-4" /> Edit draft
+                                        </Link>
+                                    </Button>
+                                    <Button variant="outline" onClick={destroy}>
+                                        <Trash2 className="size-4 text-red-600" /> Delete draft
+                                    </Button>
+                                </>
+                            )}
+                            {isConfirmed && (
+                                <Button onClick={completeOrder}>
+                                    <CheckCircle2 className="size-4" /> Complete order
+                                </Button>
+                            )}
+                            <Button variant="outline" onClick={cancelOrder}>
+                                <Ban className="size-4 text-red-600" /> Cancel order
                             </Button>
                         </div>
                     )}
@@ -82,13 +124,20 @@ export default function SalesOrderShow({ salesOrder, canWrite }: Props) {
                 {flash.error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">{flash.error}</div>}
                 {isDraft && (
                     <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                        This order is a <strong>draft</strong> — no stock has moved yet. Confirming it (stock out, with oversell protection) arrives
-                        in session 9; until then it can still be edited or deleted.
+                        This order is a <strong>draft</strong> — no stock has moved yet. Confirming it issues the stock and logs movement rows; if any
+                        product does not have enough stock, confirmation is refused and the order stays draft. After confirming it can no longer be
+                        edited.
                     </div>
                 )}
-                {!isDraft && (
+                {isConfirmed && (
                     <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-                        This order is <strong>{salesOrder.status}</strong>, so it can no longer be edited or deleted.
+                        This order is <strong>confirmed</strong> — stock has been issued, so it can no longer be edited or deleted. Complete it to
+                        close it, or cancel it to return the issued stock.
+                    </div>
+                )}
+                {!isDraft && !isConfirmed && (
+                    <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+                        This order is <strong>{salesOrder.status}</strong>, so it can no longer be changed.
                     </div>
                 )}
 

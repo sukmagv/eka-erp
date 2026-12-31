@@ -59,7 +59,7 @@ export default function SalesOrdersIndex({ salesOrders, filters, statuses, canWr
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight">Sales Orders</h1>
                         <p className="text-muted-foreground text-sm">
-                            Drafts can be edited or deleted. Confirming an order (stock out, with oversell protection) arrives in session 9.
+                            Drafts can be edited or deleted. Confirming an order issues stock and is blocked if any product does not have enough.
                         </p>
                     </div>
                     {canWrite && (
