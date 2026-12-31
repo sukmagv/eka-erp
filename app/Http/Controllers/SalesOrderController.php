@@ -15,7 +15,7 @@ use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Sales orders (sessions 8–9).
+ * Sales orders (sessions 8–10).
  *
  * Drafts can be created, edited and deleted, and move no stock; a draft
  * may exceed current stock (the form only shows stock as a hint).
@@ -80,7 +80,7 @@ class SalesOrderController extends Controller
 
     public function show(Request $request, SalesOrder $salesOrder): Response
     {
-        $salesOrder->load(['customer', 'items.product', 'creator:id,name']);
+        $salesOrder->load(['customer', 'items.product', 'creator:id,name', 'invoice.payments']);
 
         return Inertia::render('sales-orders/show', [
             'salesOrder' => $salesOrder,
@@ -230,6 +230,13 @@ class SalesOrderController extends Controller
 
             if ($order->status !== 'confirmed') {
                 return [false, "{$order->code} is {$order->status} and cannot be cancelled."];
+            }
+
+            // An invoiced order is a receivable: cancelling it would
+            // strand the invoice (and any payments on it).
+            $invoice = $order->invoice()->first();
+            if ($invoice) {
+                return [false, "Cannot cancel {$order->code}: invoice {$invoice->code} has already been generated from it. The invoice must be dealt with first — nothing was changed."];
             }
 
             $order->load('items');

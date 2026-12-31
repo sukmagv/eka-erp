@@ -2,7 +2,7 @@
 
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DashboardController;
-use App\Http\Controllers\PlaceholderController;
+use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PurchaseOrderController;
 use App\Http\Controllers\SalesOrderController;
@@ -61,10 +61,16 @@ Route::middleware(['auth'])->group(function () {
             ->middleware('can.write')->name("sales-orders.{$action}");
     }
 
-    // Tables/models exist; UI arrives in later build sessions (see README).
-    foreach (['invoices'] as $section) {
-        Route::get($section, fn () => app(PlaceholderController::class)($section))->name($section . '.index');
-    }
+    // Invoices & payments (session 10): generated from confirmed/completed
+    // sales orders, payment status derived from payments. No create/edit/
+    // delete of invoices themselves — generate + record payment are the
+    // only writes, so viewer gets 403 on both.
+    Route::get('invoices', [InvoiceController::class, 'index'])->name('invoices.index');
+    Route::get('invoices/{invoice}', [InvoiceController::class, 'show'])->name('invoices.show');
+    Route::post('sales-orders/{salesOrder}/invoice', [InvoiceController::class, 'generate'])
+        ->middleware('can.write')->name('sales-orders.invoice.generate');
+    Route::post('invoices/{invoice}/payments', [InvoiceController::class, 'storePayment'])
+        ->middleware('can.write')->name('invoices.payments.store');
 });
 
 require __DIR__.'/settings.php';

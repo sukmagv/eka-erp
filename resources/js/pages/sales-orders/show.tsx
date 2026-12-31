@@ -3,7 +3,8 @@ import AppLayout from '@/layouts/app-layout';
 import { formatRupiah } from '@/lib/format';
 import { type SharedData } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { ArrowLeft, Ban, CheckCircle2, PackageMinus, Pencil, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ban, CheckCircle2, FileText, PackageMinus, Pencil, Trash2 } from 'lucide-react';
+import PaymentStatusBadge, { type PaymentStatus } from '../invoices/payment-status-badge';
 import StatusBadge, { formatOrderDate, type SalesOrderStatus } from './status-badge';
 
 interface Props {
@@ -16,6 +17,16 @@ interface Props {
         notes: string | null;
         customer: { id: number; name: string; email: string | null; phone: string | null } | null;
         creator: { id: number; name: string } | null;
+        invoice: {
+            id: number;
+            code: string;
+            total: string;
+            due_date: string | null;
+            amount_paid: number;
+            amount_remaining: number;
+            payment_status: PaymentStatus;
+            is_overdue: boolean;
+        } | null;
         items: {
             id: number;
             quantity: number;
@@ -54,6 +65,16 @@ export default function SalesOrderShow({ salesOrder, canWrite }: Props) {
         }
     };
 
+    const generateInvoice = () => {
+        if (
+            confirm(
+                `Generate an invoice for ${salesOrder.code} (${formatRupiah(salesOrder.total)})? It will be due in 14 days, and this order can then no longer be cancelled.`,
+            )
+        ) {
+            router.post(`/sales-orders/${salesOrder.id}/invoice`);
+        }
+    };
+
     const cancelOrder = () => {
         const message = isDraft
             ? `Cancel draft ${salesOrder.code}? No stock has moved, so nothing else changes.`
@@ -89,7 +110,7 @@ export default function SalesOrderShow({ salesOrder, canWrite }: Props) {
                             {salesOrder.creator && <> · Created by {salesOrder.creator.name}</>}
                         </p>
                     </div>
-                    {canWrite && (isDraft || isConfirmed) && (
+                    {canWrite && (isDraft || isConfirmed || salesOrder.status === 'completed') && (
                         <div className="flex flex-wrap gap-2">
                             {isDraft && (
                                 <>
@@ -111,9 +132,16 @@ export default function SalesOrderShow({ salesOrder, canWrite }: Props) {
                                     <CheckCircle2 className="size-4" /> Complete order
                                 </Button>
                             )}
-                            <Button variant="outline" onClick={cancelOrder}>
-                                <Ban className="size-4 text-red-600" /> Cancel order
-                            </Button>
+                            {(isConfirmed || salesOrder.status === 'completed') && !salesOrder.invoice && (
+                                <Button variant={isConfirmed ? 'outline' : 'default'} onClick={generateInvoice}>
+                                    <FileText className="size-4" /> Generate invoice
+                                </Button>
+                            )}
+                            {(isDraft || isConfirmed) && (
+                                <Button variant="outline" onClick={cancelOrder}>
+                                    <Ban className="size-4 text-red-600" /> Cancel order
+                                </Button>
+                            )}
                         </div>
                     )}
                 </div>
@@ -138,6 +166,26 @@ export default function SalesOrderShow({ salesOrder, canWrite }: Props) {
                 {!isDraft && !isConfirmed && (
                     <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
                         This order is <strong>{salesOrder.status}</strong>, so it can no longer be changed.
+                    </div>
+                )}
+
+                {salesOrder.invoice && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4 shadow-sm dark:bg-neutral-900">
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                            <FileText className="size-4 text-emerald-700" />
+                            <span>
+                                Invoice{' '}
+                                <Link href={`/invoices/${salesOrder.invoice.id}`} className="font-mono font-semibold hover:text-emerald-700 hover:underline">
+                                    {salesOrder.invoice.code}
+                                </Link>{' '}
+                                · {formatRupiah(salesOrder.invoice.total)} · {formatRupiah(salesOrder.invoice.amount_remaining)} remaining · due{' '}
+                                {formatOrderDate(salesOrder.invoice.due_date)}
+                            </span>
+                            <PaymentStatusBadge status={salesOrder.invoice.payment_status} overdue={salesOrder.invoice.is_overdue} />
+                        </div>
+                        <Button variant="outline" size="sm" asChild>
+                            <Link href={`/invoices/${salesOrder.invoice.id}`}>View invoice</Link>
+                        </Button>
                     </div>
                 )}
 

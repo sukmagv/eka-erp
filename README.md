@@ -153,7 +153,7 @@ Mie Instan Goreng, Minimarket Cahaya, Kafe Senja…), prices in Rupiah,
 exactly two products below reorder level so the low-stock alert has something
 to show. Re-running the seeder is idempotent.
 
-## What's built so far (sessions 1–9)
+## What's built so far (sessions 1–10)
 
 - [x] Scaffold: Laravel + Inertia + React + Tailwind, MySQL, auth
 - [x] Roles (admin/staff/viewer) + read-only viewer enforcement
@@ -193,14 +193,20 @@ to show. Re-running the seeder is idempotent.
       confirmation is refused with a clear error and nothing moves;
       completing is status-only, cancelling a confirmed order writes
       reversal movements; non-draft orders are locked for editing
+- [x] Invoices & payments: generate an invoice from a confirmed or
+      completed sales order (one per order, enforced by a unique index;
+      total snapshotted, due in 14 days), record payments with
+      overpayment refused inside a locked transaction, and payment
+      status (unpaid/partial/paid) plus overdue derived from payments —
+      an invoiced order can no longer be cancelled
 - [x] Seeders + demo accounts + tests
 
-Invoices currently shows a clearly-marked placeholder page — its table,
-model and seed data already exist; the UI is session 10.
+**The core loop is complete:** purchase order → stock in → sales order
+→ stock out (oversell blocked) → invoice → payment → dashboard, with
+every number derived from `stock_movements` and `payments`.
 
 ## Next build sessions
 
-10. Invoices from sales orders; record payments; paid/partial/unpaid
 11. Dashboard polish (chart, filters)
 12. CSV export + polish pass (empty states, loading, error messages)
 13. Seeder: expand to a fuller 3 months of orders
@@ -220,4 +226,4 @@ Scoping is a skill — v1 is one finished loop, not a half-built giant.
 5. Back to dashboard: numbers moved. "Everything is derived from
    stock_movements and payments — nothing is hardcoded."
 
-(Steps 2–3 work now; step 4 arrives with session 10.)
+(All five steps work now — the full loop is live.)
