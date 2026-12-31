@@ -6,8 +6,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class PurchaseOrder extends Model
 {
     public const STATUSES = ['draft', 'confirmed', 'completed', 'cancelled'];
-    protected $fillable = ['code', 'supplier_id', 'status', 'total', 'created_by'];
-    protected function casts(): array { return ['total' => 'decimal:2']; }
+    protected $fillable = ['code', 'supplier_id', 'order_date', 'status', 'total', 'notes', 'created_by'];
+    protected function casts(): array { return ['total' => 'decimal:2', 'order_date' => 'date:Y-m-d']; }
+    public function isDraft(): bool { return $this->status === 'draft'; }
     public function supplier(): BelongsTo { return $this->belongsTo(Supplier::class); }
     public function items(): HasMany { return $this->hasMany(PurchaseOrderItem::class); }
     public function creator(): BelongsTo { return $this->belongsTo(User::class, 'created_by'); }

@@ -1,0 +1,1357 @@
+diff --git a/README.md b/README.md
+index 2b2e7a2..0bf1566 100644
+--- a/README.md
++++ b/README.md
+@@ -153,7 +153,7 @@ ### Seed data
+ exactly two products below reorder level so the low-stock alert has something
+ to show. Re-running the seeder is idempotent.
+ 
+-## What's built so far (sessions 1–5)
++## What's built so far (sessions 1–6)
+ 
+ - [x] Scaffold: Laravel + Inertia + React + Tailwind, MySQL, auth
+ - [x] Roles (admin/staff/viewer) + read-only viewer enforcement
+@@ -173,15 +173,19 @@ ## What's built so far (sessions 1–5)
+ - [x] Product detail: stock movement history with running balance,
+       type filter, PO/SO reference codes, and manual stock adjustments
+       (admin/staff only; adjustments cannot drive stock negative)
++- [x] Purchase orders (draft stage): search by code/supplier + status
++      filter, create/edit/delete drafts with dynamic line items (unit cost
++      defaults to the product's cost price), auto-generated `PO-YYYY-NNN`
++      codes, totals always computed server-side from the items; confirmed/
++      completed/cancelled orders are read-only and drafts do not move stock
+ - [x] Seeders + demo accounts + tests
+ 
+-Purchase Orders, Sales Orders and Invoices currently show clearly-marked
+-placeholder pages — their tables, models and seed data already exist; the
+-UI is the next sessions.
++Sales Orders and Invoices currently show clearly-marked placeholder
++pages — their tables, models and seed data already exist; the UI is the
++next sessions.
+ 
+ ## Next build sessions
+ 
+-6. Purchase orders: create with line items, totals
+ 7. Confirm PO → stock in + movement rows; cancel → reversal
+ 8. Sales orders: create with line items, totals
+ 9. Confirm SO → stock out, block overselling with a clear error
+@@ -205,4 +209,4 @@ ## The 2-minute demo
+ 5. Back to dashboard: numbers moved. "Everything is derived from
+    stock_movements and payments — nothing is hardcoded."
+ 
+-(Steps 2–4 arrive with sessions 6–10.)
++(Step 2's confirm arrives with session 7; steps 3–4 with sessions 8–10.)
+diff --git a/app/Http/Controllers/PlaceholderController.php b/app/Http/Controllers/PlaceholderController.php
+index 4266922..0699f03 100644
+--- a/app/Http/Controllers/PlaceholderController.php
++++ b/app/Http/Controllers/PlaceholderController.php
+@@ -10,7 +10,6 @@ class PlaceholderController extends Controller
+     public function __invoke(string $section): Response
+     {
+         $sections = [
+-            'purchase-orders' => ['Purchase Orders', 'Sessions 6–7 — create PO, confirm = stock in'],
+             'sales-orders' => ['Sales Orders', 'Sessions 8–9 — create SO, confirm = stock out, block overselling'],
+             'invoices' => ['Invoices', 'Session 10 — invoices from sales orders + payments'],
+         ];
+diff --git a/app/Http/Controllers/PurchaseOrderController.php b/app/Http/Controllers/PurchaseOrderController.php
+new file mode 100644
+index 0000000..c8a11bd
+--- /dev/null
++++ b/app/Http/Controllers/PurchaseOrderController.php
+@@ -0,0 +1,223 @@
++<?php
++
++namespace App\Http\Controllers;
++
++use App\Models\Product;
++use App\Models\PurchaseOrder;
++use App\Models\Supplier;
++use Illuminate\Database\QueryException;
++use Illuminate\Http\RedirectResponse;
++use Illuminate\Http\Request;
++use Illuminate\Support\Facades\DB;
++use Illuminate\Validation\Rule;
++use Inertia\Inertia;
++use Inertia\Response;
++
++/**
++ * Purchase orders (session 6: draft stage).
++ *
++ * Drafts can be created, edited and deleted. Confirming/cancelling a PO —
++ * the part that moves stock — is session 7, so non-draft orders (the seeded
++ * confirmed/completed ones) are read-only here. The total is always computed
++ * server-side from the line items; any client-sent total/status/code is
++ * ignored.
++ */
++class PurchaseOrderController extends Controller
++{
++    public function index(Request $request): Response
++    {
++        $search = trim((string) $request->query('search', ''));
++        $status = (string) $request->query('status', '');
++        if (! in_array($status, PurchaseOrder::STATUSES, true)) {
++            $status = '';
++        }
++
++        $purchaseOrders = PurchaseOrder::query()
++            ->with('supplier:id,name')
++            ->withCount('items')
++            ->when($search !== '', function ($q) use ($search) {
++                $q->where(function ($q) use ($search) {
++                    $q->where('code', 'like', "%{$search}%")
++                        ->orWhereHas('supplier', fn ($s) => $s->where('name', 'like', "%{$search}%"));
++                });
++            })
++            ->when($status !== '', fn ($q) => $q->where('status', $status))
++            ->orderByDesc('order_date')
++            ->orderByDesc('id')
++            ->paginate(10)
++            ->withQueryString();
++
++        return Inertia::render('purchase-orders/index', [
++            'purchaseOrders' => $purchaseOrders,
++            'filters' => ['search' => $search, 'status' => $status],
++            'statuses' => PurchaseOrder::STATUSES,
++            'canWrite' => $request->user()->role !== 'viewer',
++        ]);
++    }
++
++    public function create(): Response
++    {
++        return Inertia::render('purchase-orders/create', $this->formOptions());
++    }
++
++    public function store(Request $request): RedirectResponse
++    {
++        $data = $this->validatePurchaseOrder($request);
++
++        $purchaseOrder = $this->createWithGeneratedCode($request, $data);
++
++        return redirect()->route('purchase-orders.show', $purchaseOrder)
++            ->with('success', "Purchase order {$purchaseOrder->code} created as draft. Stock moves when it is confirmed (session 7).");
++    }
++
++    public function show(Request $request, PurchaseOrder $purchaseOrder): Response
++    {
++        $purchaseOrder->load(['supplier', 'items.product', 'creator:id,name']);
++
++        return Inertia::render('purchase-orders/show', [
++            'purchaseOrder' => $purchaseOrder,
++            'canWrite' => $request->user()->role !== 'viewer',
++        ]);
++    }
++
++    public function edit(PurchaseOrder $purchaseOrder): Response|RedirectResponse
++    {
++        if ($purchaseOrder->status !== 'draft') {
++            return $this->notDraftRedirect($purchaseOrder, 'edited');
++        }
++
++        $purchaseOrder->load('items');
++
++        return Inertia::render('purchase-orders/edit', [
++            ...$this->formOptions(),
++            'purchaseOrder' => $purchaseOrder,
++        ]);
++    }
++
++    public function update(Request $request, PurchaseOrder $purchaseOrder): RedirectResponse
++    {
++        if ($purchaseOrder->status !== 'draft') {
++            return $this->notDraftRedirect($purchaseOrder, 'edited');
++        }
++
++        $data = $this->validatePurchaseOrder($request);
++
++        DB::transaction(function () use ($purchaseOrder, $data) {
++            $purchaseOrder->update([
++                'supplier_id' => $data['supplier_id'],
++                'order_date' => $data['order_date'],
++                'notes' => $data['notes'] ?? null,
++                'total' => $this->totalFromItems($data['items']),
++            ]);
++            $purchaseOrder->items()->delete();
++            $purchaseOrder->items()->createMany($data['items']);
++        });
++
++        return redirect()->route('purchase-orders.show', $purchaseOrder)
++            ->with('success', "Purchase order {$purchaseOrder->code} updated.");
++    }
++
++    public function destroy(PurchaseOrder $purchaseOrder): RedirectResponse
++    {
++        if ($purchaseOrder->status !== 'draft') {
++            return $this->notDraftRedirect($purchaseOrder, 'deleted');
++        }
++
++        $code = $purchaseOrder->code;
++        $purchaseOrder->delete(); // line items cascade on delete
++
++        return redirect()->route('purchase-orders.index')
++            ->with('success', "Draft purchase order {$code} deleted.");
++    }
++
++    private function notDraftRedirect(PurchaseOrder $purchaseOrder, string $verb): RedirectResponse
++    {
++        return redirect()->route('purchase-orders.show', $purchaseOrder)->with(
++            'error',
++            "{$purchaseOrder->code} is {$purchaseOrder->status} and can no longer be {$verb}. Only draft purchase orders can be changed."
++        );
++    }
++
++    /** @return array{suppliers: mixed, products: mixed} */
++    private function formOptions(): array
++    {
++        return [
++            'suppliers' => Supplier::orderBy('name')->get(['id', 'name']),
++            'products' => Product::orderBy('name')->get(['id', 'sku', 'name', 'cost_price']),
++        ];
++    }
++
++    private function validatePurchaseOrder(Request $request): array
++    {
++        return $request->validate([
++            'supplier_id' => ['required', 'integer', Rule::exists('suppliers', 'id')],
++            'order_date' => ['required', 'date'],
++            'notes' => ['nullable', 'string', 'max:1000'],
++            'items' => ['required', 'array', 'min:1', 'max:50'],
++            // One row per product: increase the quantity instead of adding
++            // the same product twice (keeps unit cost unambiguous).
++            'items.*.product_id' => ['required', 'integer', 'distinct', Rule::exists('products', 'id')],
++            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:1000000'],
++            'items.*.unit_cost' => ['required', 'numeric', 'min:0', 'max:999999999'],
++        ], [
++            'items.required' => 'Add at least one line item.',
++            'items.min' => 'Add at least one line item.',
++            'items.*.product_id.distinct' => 'Each product can only appear once — increase its quantity instead.',
++            'items.*.quantity.min' => 'Quantity must be at least 1.',
++            'items.*.unit_cost.min' => 'Unit cost cannot be negative.',
++        ]);
++    }
++
++    private function totalFromItems(array $items): float
++    {
++        return collect($items)->sum(fn ($item) => $item['quantity'] * (float) $item['unit_cost']);
++    }
++
++    /**
++     * Generate the next PO-YYYY-NNN code (same format as the seeder) inside
++     * a transaction, retrying if a concurrent create grabbed the code first
++     * (the unique index on `code` is the final guard).
++     */
++    private function createWithGeneratedCode(Request $request, array $data): PurchaseOrder
++    {
++        $year = (int) date('Y', strtotime($data['order_date']));
++        $prefix = "PO-{$year}-";
++
++        for ($attempt = 1; ; $attempt++) {
++            try {
++                return DB::transaction(function () use ($request, $data, $prefix) {
++                    $lastSuffix = PurchaseOrder::query()
++                        ->where('code', 'like', $prefix.'%')
++                        ->lockForUpdate()
++                        ->pluck('code')
++                        ->map(fn (string $code) => (int) substr($code, strlen($prefix)))
++                        ->max() ?? 0;
++
++                    $purchaseOrder = PurchaseOrder::create([
++                        'code' => sprintf('%s%03d', $prefix, $lastSuffix + 1),
++                        'supplier_id' => $data['supplier_id'],
++                        'order_date' => $data['order_date'],
++                        'notes' => $data['notes'] ?? null,
++                        'status' => 'draft',
++                        'total' => $this->totalFromItems($data['items']),
++                        'created_by' => $request->user()->id,
++                    ]);
++                    $purchaseOrder->items()->createMany($data['items']);
++
++                    return $purchaseOrder;
++                });
++            } catch (QueryException $e) {
++                if ($attempt >= 5 || ! $this->isUniqueViolation($e)) {
++                    throw $e;
++                }
++            }
++        }
++    }
++
++    private function isUniqueViolation(QueryException $e): bool
++    {
++        // MySQL 1062, SQLite 19 (SQLSTATE 23000 for both).
++        return in_array($e->getCode(), ['23000', 23000], true)
++            || str_contains(strtolower($e->getMessage()), 'unique');
++    }
++}
+diff --git a/app/Models/PurchaseOrder.php b/app/Models/PurchaseOrder.php
+index 6754474..8e18469 100644
+--- a/app/Models/PurchaseOrder.php
++++ b/app/Models/PurchaseOrder.php
+@@ -6,8 +6,9 @@
+ class PurchaseOrder extends Model
+ {
+     public const STATUSES = ['draft', 'confirmed', 'completed', 'cancelled'];
+-    protected $fillable = ['code', 'supplier_id', 'status', 'total', 'created_by'];
+-    protected function casts(): array { return ['total' => 'decimal:2']; }
++    protected $fillable = ['code', 'supplier_id', 'order_date', 'status', 'total', 'notes', 'created_by'];
++    protected function casts(): array { return ['total' => 'decimal:2', 'order_date' => 'date:Y-m-d']; }
++    public function isDraft(): bool { return $this->status === 'draft'; }
+     public function supplier(): BelongsTo { return $this->belongsTo(Supplier::class); }
+     public function items(): HasMany { return $this->hasMany(PurchaseOrderItem::class); }
+     public function creator(): BelongsTo { return $this->belongsTo(User::class, 'created_by'); }
+diff --git a/database/migrations/2026_12_26_000001_add_order_date_and_notes_to_purchase_orders_table.php b/database/migrations/2026_12_26_000001_add_order_date_and_notes_to_purchase_orders_table.php
+new file mode 100644
+index 0000000..61e210d
+--- /dev/null
++++ b/database/migrations/2026_12_26_000001_add_order_date_and_notes_to_purchase_orders_table.php
+@@ -0,0 +1,33 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\DB;
++use Illuminate\Support\Facades\Schema;
++
++/**
++ * Session 6: purchase orders get an explicit order date (until now the
++ * seeder's created_at doubled as the order date) plus free-text notes.
++ * Existing rows are backfilled from created_at so seeded POs keep the
++ * dates they were seeded with.
++ */
++return new class extends Migration
++{
++    public function up(): void
++    {
++        Schema::table('purchase_orders', function (Blueprint $table) {
++            $table->date('order_date')->nullable()->after('supplier_id');
++            $table->text('notes')->nullable()->after('total');
++        });
++
++        // date() works the same in MySQL and SQLite.
++        DB::statement('UPDATE purchase_orders SET order_date = date(created_at) WHERE order_date IS NULL');
++    }
++
++    public function down(): void
++    {
++        Schema::table('purchase_orders', function (Blueprint $table) {
++            $table->dropColumn(['order_date', 'notes']);
++        });
++    }
++};
+diff --git a/database/seeders/DatabaseSeeder.php b/database/seeders/DatabaseSeeder.php
+index e14f6a8..83d3a7d 100644
+--- a/database/seeders/DatabaseSeeder.php
++++ b/database/seeders/DatabaseSeeder.php
+@@ -128,6 +128,7 @@ public function run(): void
+                 'code' => sprintf('PO-%d-%03d', $year, $n),
+                 'supplier_id' => $suppliers[$supplierName]->id,
+                 'status' => $status, 'total' => 0, 'created_by' => $admin->id,
++                'order_date' => $at->toDateString(),
+                 'created_at' => $at, 'updated_at' => $at,
+             ])->save();
+             foreach ($items as $sku => $qty) {
+diff --git a/resources/js/pages/purchase-orders/create.tsx b/resources/js/pages/purchase-orders/create.tsx
+new file mode 100644
+index 0000000..ce13b12
+--- /dev/null
++++ b/resources/js/pages/purchase-orders/create.tsx
+@@ -0,0 +1,25 @@
++import AppLayout from '@/layouts/app-layout';
++import { Head } from '@inertiajs/react';
++import PurchaseOrderForm, { type ProductOption, type SupplierOption } from './purchase-order-form';
++
++interface Props {
++    suppliers: SupplierOption[];
++    products: ProductOption[];
++}
++
++export default function PurchaseOrdersCreate({ suppliers, products }: Props) {
++    return (
++        <AppLayout
++            breadcrumbs={[
++                { title: 'Purchase Orders', href: '/purchase-orders' },
++                { title: 'New purchase order', href: '/purchase-orders/create' },
++            ]}
++        >
++            <Head title="New purchase order" />
++            <div className="flex flex-1 flex-col gap-4 p-4">
++                <h1 className="text-2xl font-bold tracking-tight">New purchase order</h1>
++                <PurchaseOrderForm suppliers={suppliers} products={products} />
++            </div>
++        </AppLayout>
++    );
++}
+diff --git a/resources/js/pages/purchase-orders/edit.tsx b/resources/js/pages/purchase-orders/edit.tsx
+new file mode 100644
+index 0000000..8bc307c
+--- /dev/null
++++ b/resources/js/pages/purchase-orders/edit.tsx
+@@ -0,0 +1,27 @@
++import AppLayout from '@/layouts/app-layout';
++import { Head } from '@inertiajs/react';
++import PurchaseOrderForm, { type ProductOption, type PurchaseOrderFormData, type SupplierOption } from './purchase-order-form';
++
++interface Props {
++    suppliers: SupplierOption[];
++    products: ProductOption[];
++    purchaseOrder: PurchaseOrderFormData;
++}
++
++export default function PurchaseOrdersEdit({ suppliers, products, purchaseOrder }: Props) {
++    return (
++        <AppLayout
++            breadcrumbs={[
++                { title: 'Purchase Orders', href: '/purchase-orders' },
++                { title: purchaseOrder.code, href: `/purchase-orders/${purchaseOrder.id}` },
++                { title: 'Edit', href: `/purchase-orders/${purchaseOrder.id}/edit` },
++            ]}
++        >
++            <Head title={`Edit ${purchaseOrder.code}`} />
++            <div className="flex flex-1 flex-col gap-4 p-4">
++                <h1 className="text-2xl font-bold tracking-tight">Edit {purchaseOrder.code}</h1>
++                <PurchaseOrderForm suppliers={suppliers} products={products} purchaseOrder={purchaseOrder} />
++            </div>
++        </AppLayout>
++    );
++}
+diff --git a/resources/js/pages/purchase-orders/index.tsx b/resources/js/pages/purchase-orders/index.tsx
+new file mode 100644
+index 0000000..08956b9
+--- /dev/null
++++ b/resources/js/pages/purchase-orders/index.tsx
+@@ -0,0 +1,207 @@
++import { Button } from '@/components/ui/button';
++import { Input } from '@/components/ui/input';
++import AppLayout from '@/layouts/app-layout';
++import { formatRupiah } from '@/lib/format';
++import { type SharedData } from '@/types';
++import { Head, Link, router, usePage } from '@inertiajs/react';
++import { Eye, Pencil, Plus, Search, Trash2 } from 'lucide-react';
++import { FormEvent, useState } from 'react';
++import StatusBadge, { formatOrderDate, type PurchaseOrderStatus } from './status-badge';
++
++interface PurchaseOrder {
++    id: number;
++    code: string;
++    order_date: string | null;
++    status: PurchaseOrderStatus;
++    total: string;
++    items_count: number;
++    supplier: { id: number; name: string } | null;
++}
++
++interface Props {
++    purchaseOrders: {
++        data: PurchaseOrder[];
++        links: { url: string | null; label: string; active: boolean }[];
++        from: number | null;
++        to: number | null;
++        total: number;
++    };
++    filters: { search: string; status: string };
++    statuses: PurchaseOrderStatus[];
++    canWrite: boolean;
++}
++
++export default function PurchaseOrdersIndex({ purchaseOrders, filters, statuses, canWrite }: Props) {
++    const { flash } = usePage<SharedData>().props;
++    const [search, setSearch] = useState(filters.search);
++    const [status, setStatus] = useState(filters.status);
++
++    const applyFilters = (next: { search: string; status: string }) => {
++        router.get('/purchase-orders', next, { preserveState: true, replace: true });
++    };
++
++    const submitSearch = (e: FormEvent) => {
++        e.preventDefault();
++        applyFilters({ search, status });
++    };
++
++    const destroy = (order: PurchaseOrder) => {
++        if (confirm(`Delete draft ${order.code} (${order.supplier?.name ?? 'no supplier'})? This cannot be undone.`)) {
++            router.delete(`/purchase-orders/${order.id}`, { preserveScroll: true });
++        }
++    };
++
++    return (
++        <AppLayout breadcrumbs={[{ title: 'Purchase Orders', href: '/purchase-orders' }]}>
++            <Head title="Purchase Orders" />
++            <div className="flex flex-1 flex-col gap-4 p-4">
++                <div className="flex flex-wrap items-center justify-between gap-3">
++                    <div>
++                        <h1 className="text-2xl font-bold tracking-tight">Purchase Orders</h1>
++                        <p className="text-muted-foreground text-sm">
++                            Drafts can be edited or deleted. Confirming an order (stock in) arrives in session 7.
++                        </p>
++                    </div>
++                    {canWrite && (
++                        <Button asChild>
++                            <Link href="/purchase-orders/create">
++                                <Plus className="size-4" /> New purchase order
++                            </Link>
++                        </Button>
++                    )}
++                </div>
++
++                {flash.success && (
++                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{flash.success}</div>
++                )}
++                {flash.error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">{flash.error}</div>}
++                {!canWrite && (
++                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
++                        You are signed in as <strong>viewer</strong> (read-only). Create / edit / delete are disabled and blocked server-side.
++                    </div>
++                )}
++
++                <form onSubmit={submitSearch} className="flex flex-wrap gap-2">
++                    <Input
++                        value={search}
++                        onChange={(e) => setSearch(e.target.value)}
++                        placeholder="Search code or supplier…"
++                        className="max-w-xs"
++                        aria-label="Search purchase orders"
++                    />
++                    <select
++                        value={status}
++                        onChange={(e) => {
++                            setStatus(e.target.value);
++                            applyFilters({ search, status: e.target.value });
++                        }}
++                        className="border-input bg-background h-9 rounded-md border px-3 text-sm capitalize"
++                        aria-label="Filter by status"
++                    >
++                        <option value="">All statuses</option>
++                        {statuses.map((s) => (
++                            <option key={s} value={s}>
++                                {s}
++                            </option>
++                        ))}
++                    </select>
++                    <Button type="submit" variant="outline">
++                        <Search className="size-4" /> Search
++                    </Button>
++                </form>
++
++                <div className="overflow-x-auto rounded-xl border bg-white shadow-sm dark:bg-neutral-900">
++                    <table className="w-full text-sm">
++                        <thead>
++                            <tr className="border-b bg-neutral-50 text-left dark:bg-neutral-800">
++                                <th className="px-4 py-3 font-semibold">Code</th>
++                                <th className="px-4 py-3 font-semibold">Supplier</th>
++                                <th className="px-4 py-3 font-semibold">Order date</th>
++                                <th className="px-4 py-3 text-right font-semibold">Items</th>
++                                <th className="px-4 py-3 text-right font-semibold">Total</th>
++                                <th className="px-4 py-3 font-semibold">Status</th>
++                                <th className="px-4 py-3 text-right font-semibold">Actions</th>
++                            </tr>
++                        </thead>
++                        <tbody className="divide-y">
++                            {purchaseOrders.data.map((order) => (
++                                <tr key={order.id}>
++                                    <td className="px-4 py-3 font-mono text-xs">
++                                        <Link href={`/purchase-orders/${order.id}`} className="hover:text-emerald-700 hover:underline">
++                                            {order.code}
++                                        </Link>
++                                    </td>
++                                    <td className="px-4 py-3 font-medium">{order.supplier?.name ?? '—'}</td>
++                                    <td className="px-4 py-3">{formatOrderDate(order.order_date)}</td>
++                                    <td className="px-4 py-3 text-right">{order.items_count}</td>
++                                    <td className="px-4 py-3 text-right font-semibold">{formatRupiah(order.total)}</td>
++                                    <td className="px-4 py-3">
++                                        <StatusBadge status={order.status} />
++                                    </td>
++                                    <td className="px-4 py-3">
++                                        <div className="flex justify-end gap-1">
++                                            <Button variant="ghost" size="sm" asChild>
++                                                <Link href={`/purchase-orders/${order.id}`} aria-label={`View ${order.code}`}>
++                                                    <Eye className="size-4" />
++                                                </Link>
++                                            </Button>
++                                            {canWrite && order.status === 'draft' && (
++                                                <>
++                                                    <Button variant="ghost" size="sm" asChild>
++                                                        <Link href={`/purchase-orders/${order.id}/edit`} aria-label={`Edit ${order.code}`}>
++                                                            <Pencil className="size-4" />
++                                                        </Link>
++                                                    </Button>
++                                                    <Button
++                                                        variant="ghost"
++                                                        size="sm"
++                                                        onClick={() => destroy(order)}
++                                                        aria-label={`Delete ${order.code}`}
++                                                    >
++                                                        <Trash2 className="size-4 text-red-600" />
++                                                    </Button>
++                                                </>
++                                            )}
++                                        </div>
++                                    </td>
++                                </tr>
++                            ))}
++                            {purchaseOrders.data.length === 0 && (
++                                <tr>
++                                    <td colSpan={7} className="text-muted-foreground px-4 py-8 text-center">
++                                        No purchase orders match your search.
++                                    </td>
++                                </tr>
++                            )}
++                        </tbody>
++                    </table>
++                </div>
++
++                <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
++                    <p className="text-muted-foreground">
++                        Showing {purchaseOrders.from ?? 0}–{purchaseOrders.to ?? 0} of {purchaseOrders.total} purchase orders
++                    </p>
++                    <div className="flex gap-1">
++                        {purchaseOrders.links.map((link, i) =>
++                            link.url ? (
++                                <Link
++                                    key={i}
++                                    href={link.url}
++                                    preserveScroll
++                                    className={`rounded-md border px-3 py-1 ${link.active ? 'bg-emerald-700 font-semibold text-white' : 'bg-white hover:bg-neutral-50'}`}
++                                    dangerouslySetInnerHTML={{ __html: link.label }}
++                                />
++                            ) : (
++                                <span
++                                    key={i}
++                                    className="rounded-md border px-3 py-1 text-neutral-400"
++                                    dangerouslySetInnerHTML={{ __html: link.label }}
++                                />
++                            ),
++                        )}
++                    </div>
++                </div>
++            </div>
++        </AppLayout>
++    );
++}
+diff --git a/resources/js/pages/purchase-orders/purchase-order-form.tsx b/resources/js/pages/purchase-orders/purchase-order-form.tsx
+new file mode 100644
+index 0000000..93ba374
+--- /dev/null
++++ b/resources/js/pages/purchase-orders/purchase-order-form.tsx
+@@ -0,0 +1,251 @@
++import InputError from '@/components/input-error';
++import { Button } from '@/components/ui/button';
++import { Input } from '@/components/ui/input';
++import { Label } from '@/components/ui/label';
++import { formatRupiah } from '@/lib/format';
++import { Link, useForm } from '@inertiajs/react';
++import { Plus, Trash2 } from 'lucide-react';
++import { FormEvent } from 'react';
++
++export interface SupplierOption {
++    id: number;
++    name: string;
++}
++
++export interface ProductOption {
++    id: number;
++    sku: string;
++    name: string;
++    cost_price: string;
++}
++
++export interface PurchaseOrderFormData {
++    id: number;
++    code: string;
++    supplier_id: number;
++    order_date: string | null;
++    notes: string | null;
++    items: { product_id: number; quantity: number; unit_cost: string }[];
++}
++
++interface LineItem {
++    [key: string]: string;
++    product_id: string;
++    quantity: string;
++    unit_cost: string;
++}
++
++interface Props {
++    suppliers: SupplierOption[];
++    products: ProductOption[];
++    purchaseOrder?: PurchaseOrderFormData;
++}
++
++const selectClass = 'border-input bg-background h-9 w-full rounded-md border px-3 text-sm';
++
++export default function PurchaseOrderForm({ suppliers, products, purchaseOrder }: Props) {
++    const isEdit = !!purchaseOrder;
++    const today = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD, local time
++
++    const { data, setData, post, put, processing, errors } = useForm({
++        supplier_id: purchaseOrder ? String(purchaseOrder.supplier_id) : '',
++        order_date: purchaseOrder?.order_date ?? today,
++        notes: purchaseOrder?.notes ?? '',
++        items: (purchaseOrder?.items.length
++            ? purchaseOrder.items.map((item) => ({
++                  product_id: String(item.product_id),
++                  quantity: String(item.quantity),
++                  unit_cost: String(Number(item.unit_cost)),
++              }))
++            : [{ product_id: '', quantity: '1', unit_cost: '' }]) as LineItem[],
++    });
++
++    const setItem = (index: number, patch: Partial<Pick<LineItem, 'product_id' | 'quantity' | 'unit_cost'>>) => {
++        setData(
++            'items',
++            data.items.map((item, i) => (i === index ? { ...item, ...patch } : item)),
++        );
++    };
++
++    const chooseProduct = (index: number, productId: string) => {
++        const product = products.find((p) => String(p.id) === productId);
++        // Default the unit cost to the product's cost price; still editable.
++        setItem(index, { product_id: productId, unit_cost: product ? String(Number(product.cost_price)) : '' });
++    };
++
++    const addItem = () => setData('items', [...data.items, { product_id: '', quantity: '1', unit_cost: '' }]);
++    const removeItem = (index: number) =>
++        setData(
++            'items',
++            data.items.filter((_, i) => i !== index),
++        );
++
++    const subtotal = (item: LineItem) => (Number(item.quantity) || 0) * (Number(item.unit_cost) || 0);
++    const total = data.items.reduce((sum, item) => sum + subtotal(item), 0);
++    const chosenElsewhere = (index: number) => new Set(data.items.filter((_, i) => i !== index).map((item) => item.product_id));
++
++    const submit = (e: FormEvent) => {
++        e.preventDefault();
++        if (isEdit) {
++            put(`/purchase-orders/${purchaseOrder.id}`);
++        } else {
++            post('/purchase-orders');
++        }
++    };
++
++    const itemError = (index: number, field: keyof LineItem) => (errors as Record<string, string | undefined>)[`items.${index}.${field}`];
++
++    return (
++        <form onSubmit={submit} className="grid max-w-3xl gap-5">
++            <div className="grid gap-4 sm:grid-cols-2">
++                <div className="grid gap-2">
++                    <Label htmlFor="supplier_id">Supplier</Label>
++                    <select
++                        id="supplier_id"
++                        value={data.supplier_id}
++                        onChange={(e) => setData('supplier_id', e.target.value)}
++                        className={selectClass}
++                        required
++                    >
++                        <option value="">— Choose supplier —</option>
++                        {suppliers.map((supplier) => (
++                            <option key={supplier.id} value={supplier.id}>
++                                {supplier.name}
++                            </option>
++                        ))}
++                    </select>
++                    <InputError message={errors.supplier_id} />
++                </div>
++                <div className="grid gap-2">
++                    <Label htmlFor="order_date">Order date</Label>
++                    <Input id="order_date" type="date" value={data.order_date} onChange={(e) => setData('order_date', e.target.value)} required />
++                    <InputError message={errors.order_date} />
++                </div>
++            </div>
++
++            <div className="grid gap-2">
++                <Label>Line items</Label>
++                <div className="overflow-x-auto rounded-xl border bg-white shadow-sm dark:bg-neutral-900">
++                    <table className="w-full text-sm">
++                        <thead>
++                            <tr className="border-b bg-neutral-50 text-left dark:bg-neutral-800">
++                                <th className="px-3 py-2 font-semibold">Product</th>
++                                <th className="w-24 px-3 py-2 font-semibold">Qty</th>
++                                <th className="w-40 px-3 py-2 font-semibold">Unit cost (Rp)</th>
++                                <th className="w-36 px-3 py-2 text-right font-semibold">Subtotal</th>
++                                <th className="w-12 px-3 py-2" />
++                            </tr>
++                        </thead>
++                        <tbody className="divide-y">
++                            {data.items.map((item, index) => (
++                                <tr key={index}>
++                                    <td className="px-3 py-2 align-top">
++                                        <select
++                                            value={item.product_id}
++                                            onChange={(e) => chooseProduct(index, e.target.value)}
++                                            className={selectClass}
++                                            required
++                                            aria-label={`Product for line ${index + 1}`}
++                                        >
++                                            <option value="">— Choose product —</option>
++                                            {products.map((product) => (
++                                                <option key={product.id} value={product.id} disabled={chosenElsewhere(index).has(String(product.id))}>
++                                                    {product.sku} — {product.name}
++                                                </option>
++                                            ))}
++                                        </select>
++                                        <InputError message={itemError(index, 'product_id')} />
++                                    </td>
++                                    <td className="px-3 py-2 align-top">
++                                        <Input
++                                            type="number"
++                                            min="1"
++                                            step="1"
++                                            value={item.quantity}
++                                            onChange={(e) => setItem(index, { quantity: e.target.value })}
++                                            required
++                                            aria-label={`Quantity for line ${index + 1}`}
++                                        />
++                                        <InputError message={itemError(index, 'quantity')} />
++                                    </td>
++                                    <td className="px-3 py-2 align-top">
++                                        <Input
++                                            type="number"
++                                            min="0"
++                                            step="any"
++                                            value={item.unit_cost}
++                                            onChange={(e) => setItem(index, { unit_cost: e.target.value })}
++                                            required
++                                            aria-label={`Unit cost for line ${index + 1}`}
++                                        />
++                                        <InputError message={itemError(index, 'unit_cost')} />
++                                    </td>
++                                    <td className="px-3 py-2 text-right align-top font-medium">{formatRupiah(subtotal(item))}</td>
++                                    <td className="px-3 py-2 align-top">
++                                        <Button
++                                            type="button"
++                                            variant="ghost"
++                                            size="sm"
++                                            onClick={() => removeItem(index)}
++                                            disabled={data.items.length === 1}
++                                            aria-label={`Remove line ${index + 1}`}
++                                        >
++                                            <Trash2 className="size-4 text-red-600" />
++                                        </Button>
++                                    </td>
++                                </tr>
++                            ))}
++                        </tbody>
++                        <tfoot>
++                            <tr className="border-t bg-neutral-50 dark:bg-neutral-800">
++                                <td colSpan={3} className="px-3 py-2 text-right font-semibold">
++                                    Total
++                                </td>
++                                <td className="px-3 py-2 text-right font-bold">{formatRupiah(total)}</td>
++                                <td />
++                            </tr>
++                        </tfoot>
++                    </table>
++                </div>
++                <InputError message={errors.items} />
++                <div>
++                    <Button type="button" variant="outline" size="sm" onClick={addItem}>
++                        <Plus className="size-4" /> Add item
++                    </Button>
++                </div>
++                <p className="text-muted-foreground text-xs">
++                    Unit cost defaults to the product's cost price and can be adjusted. Each product appears once — increase its quantity instead of
++                    adding it twice. The total is recalculated on the server when saved.
++                </p>
++            </div>
++
++            <div className="grid gap-2">
++                <Label htmlFor="notes">Notes (optional)</Label>
++                <textarea
++                    id="notes"
++                    value={data.notes}
++                    onChange={(e) => setData('notes', e.target.value)}
++                    rows={3}
++                    className="border-input bg-background rounded-md border px-3 py-2 text-sm"
++                    placeholder="e.g. Deliver to warehouse B, invoice due in 14 days"
++                />
++                <InputError message={errors.notes} />
++            </div>
++
++            <p className="text-muted-foreground text-sm">
++                {isEdit
++                    ? 'Saving keeps this order as a draft — stock does not move yet.'
++                    : 'The order is saved as a draft with an auto-generated code (PO-YYYY-NNN). Stock moves only when it is confirmed (session 7).'}
++            </p>
++
++            <div className="flex gap-2">
++                <Button type="submit" disabled={processing}>
++                    {isEdit ? 'Save changes' : 'Create draft purchase order'}
++                </Button>
++                <Button variant="outline" asChild>
++                    <Link href={isEdit ? `/purchase-orders/${purchaseOrder.id}` : '/purchase-orders'}>Cancel</Link>
++                </Button>
++            </div>
++        </form>
++    );
++}
+diff --git a/resources/js/pages/purchase-orders/show.tsx b/resources/js/pages/purchase-orders/show.tsx
+new file mode 100644
+index 0000000..13141b4
+--- /dev/null
++++ b/resources/js/pages/purchase-orders/show.tsx
+@@ -0,0 +1,142 @@
++import { Button } from '@/components/ui/button';
++import AppLayout from '@/layouts/app-layout';
++import { formatRupiah } from '@/lib/format';
++import { type SharedData } from '@/types';
++import { Head, Link, router, usePage } from '@inertiajs/react';
++import { ArrowLeft, Pencil, Trash2 } from 'lucide-react';
++import StatusBadge, { formatOrderDate, type PurchaseOrderStatus } from './status-badge';
++
++interface Props {
++    purchaseOrder: {
++        id: number;
++        code: string;
++        order_date: string | null;
++        status: PurchaseOrderStatus;
++        total: string;
++        notes: string | null;
++        supplier: { id: number; name: string; email: string | null; phone: string | null } | null;
++        creator: { id: number; name: string } | null;
++        items: {
++            id: number;
++            quantity: number;
++            unit_cost: string;
++            product: { id: number; sku: string; name: string } | null;
++        }[];
++    };
++    canWrite: boolean;
++}
++
++export default function PurchaseOrderShow({ purchaseOrder, canWrite }: Props) {
++    const { flash } = usePage<SharedData>().props;
++    const isDraft = purchaseOrder.status === 'draft';
++
++    const destroy = () => {
++        if (confirm(`Delete draft ${purchaseOrder.code}? This cannot be undone.`)) {
++            router.delete(`/purchase-orders/${purchaseOrder.id}`);
++        }
++    };
++
++    return (
++        <AppLayout
++            breadcrumbs={[
++                { title: 'Purchase Orders', href: '/purchase-orders' },
++                { title: purchaseOrder.code, href: `/purchase-orders/${purchaseOrder.id}` },
++            ]}
++        >
++            <Head title={`${purchaseOrder.code} — Purchase Order`} />
++            <div className="flex flex-1 flex-col gap-4 p-4">
++                <div className="flex flex-wrap items-center justify-between gap-3">
++                    <div>
++                        <Link href="/purchase-orders" className="text-muted-foreground inline-flex items-center gap-1 text-sm hover:underline">
++                            <ArrowLeft className="size-4" /> Back to purchase orders
++                        </Link>
++                        <h1 className="mt-1 flex flex-wrap items-center gap-2 text-2xl font-bold tracking-tight">
++                            <span className="font-mono">{purchaseOrder.code}</span>
++                            <StatusBadge status={purchaseOrder.status} />
++                        </h1>
++                        <p className="text-muted-foreground text-sm">
++                            {purchaseOrder.supplier?.name ?? 'No supplier'} · Ordered {formatOrderDate(purchaseOrder.order_date)}
++                            {purchaseOrder.creator && <> · Created by {purchaseOrder.creator.name}</>}
++                        </p>
++                    </div>
++                    {canWrite && isDraft && (
++                        <div className="flex gap-2">
++                            <Button variant="outline" asChild>
++                                <Link href={`/purchase-orders/${purchaseOrder.id}/edit`}>
++                                    <Pencil className="size-4" /> Edit draft
++                                </Link>
++                            </Button>
++                            <Button variant="outline" onClick={destroy}>
++                                <Trash2 className="size-4 text-red-600" /> Delete draft
++                            </Button>
++                        </div>
++                    )}
++                </div>
++
++                {flash.success && (
++                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{flash.success}</div>
++                )}
++                {flash.error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">{flash.error}</div>}
++                {isDraft && (
++                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
++                        This order is a <strong>draft</strong> — no stock has moved yet. Confirming it (stock in + movement rows) arrives in session
++                        7.
++                    </div>
++                )}
++                {!isDraft && (
++                    <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
++                        This order is <strong>{purchaseOrder.status}</strong>, so it can no longer be edited or deleted.
++                    </div>
++                )}
++
++                <div className="overflow-x-auto rounded-xl border bg-white shadow-sm dark:bg-neutral-900">
++                    <table className="w-full text-sm">
++                        <thead>
++                            <tr className="border-b bg-neutral-50 text-left dark:bg-neutral-800">
++                                <th className="px-4 py-3 font-semibold">SKU</th>
++                                <th className="px-4 py-3 font-semibold">Product</th>
++                                <th className="px-4 py-3 text-right font-semibold">Qty</th>
++                                <th className="px-4 py-3 text-right font-semibold">Unit cost</th>
++                                <th className="px-4 py-3 text-right font-semibold">Subtotal</th>
++                            </tr>
++                        </thead>
++                        <tbody className="divide-y">
++                            {purchaseOrder.items.map((item) => (
++                                <tr key={item.id}>
++                                    <td className="px-4 py-3 font-mono text-xs">{item.product?.sku ?? '—'}</td>
++                                    <td className="px-4 py-3 font-medium">
++                                        {item.product ? (
++                                            <Link href={`/products/${item.product.id}`} className="hover:text-emerald-700 hover:underline">
++                                                {item.product.name}
++                                            </Link>
++                                        ) : (
++                                            'Deleted product'
++                                        )}
++                                    </td>
++                                    <td className="px-4 py-3 text-right">{item.quantity}</td>
++                                    <td className="px-4 py-3 text-right">{formatRupiah(item.unit_cost)}</td>
++                                    <td className="px-4 py-3 text-right font-semibold">{formatRupiah(item.quantity * Number(item.unit_cost))}</td>
++                                </tr>
++                            ))}
++                        </tbody>
++                        <tfoot>
++                            <tr className="border-t bg-neutral-50 dark:bg-neutral-800">
++                                <td colSpan={4} className="px-4 py-3 text-right font-semibold">
++                                    Total
++                                </td>
++                                <td className="px-4 py-3 text-right font-bold">{formatRupiah(purchaseOrder.total)}</td>
++                            </tr>
++                        </tfoot>
++                    </table>
++                </div>
++
++                {purchaseOrder.notes && (
++                    <div className="max-w-3xl rounded-xl border bg-white p-4 shadow-sm dark:bg-neutral-900">
++                        <h2 className="text-sm font-semibold">Notes</h2>
++                        <p className="text-muted-foreground mt-1 text-sm whitespace-pre-line">{purchaseOrder.notes}</p>
++                    </div>
++                )}
++            </div>
++        </AppLayout>
++    );
++}
+diff --git a/resources/js/pages/purchase-orders/status-badge.tsx b/resources/js/pages/purchase-orders/status-badge.tsx
+new file mode 100644
+index 0000000..3456ed6
+--- /dev/null
++++ b/resources/js/pages/purchase-orders/status-badge.tsx
+@@ -0,0 +1,23 @@
++export type PurchaseOrderStatus = 'draft' | 'confirmed' | 'completed' | 'cancelled';
++
++const styles: Record<PurchaseOrderStatus, string> = {
++    draft: 'bg-amber-100 text-amber-800',
++    confirmed: 'bg-sky-100 text-sky-800',
++    completed: 'bg-emerald-100 text-emerald-800',
++    cancelled: 'bg-red-100 text-red-800',
++};
++
++export default function StatusBadge({ status }: { status: PurchaseOrderStatus }) {
++    return (
++        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold capitalize ${styles[status] ?? 'bg-neutral-100 text-neutral-800'}`}>
++            {status}
++        </span>
++    );
++}
++
++/** Format an ISO date (YYYY-MM-DD) as e.g. 26 Dec 2026, timezone-safe. */
++export function formatOrderDate(value: string | null): string {
++    if (!value) return '—';
++    const date = new Date(`${value.slice(0, 10)}T00:00:00`);
++    return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
++}
+diff --git a/routes/web.php b/routes/web.php
+index 5417260..6f1454e 100644
+--- a/routes/web.php
++++ b/routes/web.php
+@@ -4,6 +4,7 @@
+ use App\Http\Controllers\DashboardController;
+ use App\Http\Controllers\PlaceholderController;
+ use App\Http\Controllers\ProductController;
++use App\Http\Controllers\PurchaseOrderController;
+ use App\Http\Controllers\SupplierController;
+ use Illuminate\Support\Facades\Route;
+ 
+@@ -18,6 +19,7 @@
+         'products' => [ProductController::class, 'product'],
+         'customers' => [CustomerController::class, 'customer'],
+         'suppliers' => [SupplierController::class, 'supplier'],
++        'purchase-orders' => [PurchaseOrderController::class, 'purchaseOrder'],
+     ] as $section => [$controller, $param]) {
+         Route::get($section, [$controller, 'index'])->name($section . '.index');
+         Route::middleware('can.write')->group(function () use ($section, $controller, $param) {
+@@ -35,8 +37,12 @@
+     Route::post('products/{product}/adjustments', [ProductController::class, 'storeAdjustment'])
+         ->middleware('can.write')->name('products.adjustments.store');
+ 
++    // Purchase order detail (session 6). Defined after the loop so
++    // GET purchase-orders/create still wins over purchase-orders/{purchaseOrder}.
++    Route::get('purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'show'])->name('purchase-orders.show');
++
+     // Tables/models exist; UI arrives in later build sessions (see README).
+-    foreach (['purchase-orders', 'sales-orders', 'invoices'] as $section) {
++    foreach (['sales-orders', 'invoices'] as $section) {
+         Route::get($section, fn () => app(PlaceholderController::class)($section))->name($section . '.index');
+     }
+ });
+diff --git a/tests/Feature/PurchaseOrderTest.php b/tests/Feature/PurchaseOrderTest.php
+new file mode 100644
+index 0000000..93ecaf9
+--- /dev/null
++++ b/tests/Feature/PurchaseOrderTest.php
+@@ -0,0 +1,255 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Models\Category;
++use App\Models\Product;
++use App\Models\PurchaseOrder;
++use App\Models\Supplier;
++use App\Models\User;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Inertia\Testing\AssertableInertia as Assert;
++use Tests\TestCase;
++
++class PurchaseOrderTest extends TestCase
++{
++    use RefreshDatabase;
++
++    private Supplier $supplier;
++
++    private Product $kopi;
++
++    private Product $teh;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++
++        $this->supplier = Supplier::create(['name' => 'PT Sumber Pangan', 'email' => 'sales@sumberpangan.test']);
++        $category = Category::create(['name' => 'Minuman']);
++        $this->kopi = Product::create([
++            'sku' => 'SKU-001', 'name' => 'Kopi Bubuk Robusta 200g', 'category_id' => $category->id,
++            'cost_price' => 28000, 'selling_price' => 39000, 'reorder_level' => 20,
++        ]);
++        $this->teh = Product::create([
++            'sku' => 'SKU-002', 'name' => 'Teh Melati Celup 25s', 'category_id' => $category->id,
++            'cost_price' => 9000, 'selling_price' => 14500, 'reorder_level' => 30,
++        ]);
++    }
++
++    private function userWithRole(string $role): User
++    {
++        $user = User::factory()->create();
++        $user->forceFill(['role' => $role])->save();
++
++        return $user->fresh();
++    }
++
++    private function validPayload(array $overrides = []): array
++    {
++        return array_merge([
++            'supplier_id' => $this->supplier->id,
++            'order_date' => '2026-12-26',
++            'notes' => 'Deliver to warehouse B',
++            'items' => [
++                ['product_id' => $this->kopi->id, 'quantity' => 10, 'unit_cost' => 28000],
++                ['product_id' => $this->teh->id, 'quantity' => 5, 'unit_cost' => 9000],
++            ],
++        ], $overrides);
++    }
++
++    private function makeOrder(string $status = 'draft', string $code = 'PO-2026-001'): PurchaseOrder
++    {
++        $order = PurchaseOrder::create([
++            'code' => $code,
++            'supplier_id' => $this->supplier->id,
++            'order_date' => '2026-12-20',
++            'status' => $status,
++            'total' => 280000,
++        ]);
++        $order->items()->create(['product_id' => $this->kopi->id, 'quantity' => 10, 'unit_cost' => 28000]);
++
++        return $order;
++    }
++
++    public function test_staff_can_create_draft_with_items_total_and_generated_code(): void
++    {
++        $staff = $this->userWithRole('staff');
++        $this->makeOrder('completed', 'PO-2026-003'); // seeded-style history
++
++        // Client-sent code/status/total must be ignored.
++        $response = $this->actingAs($staff)->post('/purchase-orders', $this->validPayload([
++            'code' => 'PO-HACKED',
++            'status' => 'completed',
++            'total' => 1,
++        ]));
++
++        $order = PurchaseOrder::where('status', 'draft')->firstOrFail();
++        $response->assertRedirect("/purchase-orders/{$order->id}")->assertSessionHas('success');
++
++        // Next code after PO-2026-003; total = 10*28000 + 5*9000, server-side.
++        $this->assertSame('PO-2026-004', $order->code);
++        $this->assertSame('325000.00', $order->total);
++        $this->assertSame('2026-12-26', $order->order_date->format('Y-m-d'));
++        $this->assertSame($staff->id, $order->created_by);
++        $this->assertDatabaseCount('purchase_order_items', 3);
++        $this->assertDatabaseHas('purchase_order_items', [
++            'purchase_order_id' => $order->id, 'product_id' => $this->teh->id, 'quantity' => 5,
++        ]);
++        // Drafts do not move stock.
++        $this->assertDatabaseCount('stock_movements', 0);
++    }
++
++    public function test_code_sequence_restarts_for_a_new_year(): void
++    {
++        $staff = $this->userWithRole('staff');
++        $this->makeOrder('completed', 'PO-2026-003');
++
++        $this->actingAs($staff)->post('/purchase-orders', $this->validPayload(['order_date' => '2027-01-05']));
++
++        $this->assertDatabaseHas('purchase_orders', ['code' => 'PO-2027-001', 'status' => 'draft']);
++    }
++
++    public function test_validation_rejects_bad_orders(): void
++    {
++        $staff = $this->userWithRole('staff');
++
++        $cases = [
++            'no items' => [$this->validPayload(['items' => []]), 'items'],
++            'missing supplier' => [$this->validPayload(['supplier_id' => '']), 'supplier_id'],
++            'unknown supplier' => [$this->validPayload(['supplier_id' => 9999]), 'supplier_id'],
++            'unknown product' => [$this->validPayload(['items' => [['product_id' => 9999, 'quantity' => 1, 'unit_cost' => 100]]]), 'items.0.product_id'],
++            'zero quantity' => [$this->validPayload(['items' => [['product_id' => $this->kopi->id, 'quantity' => 0, 'unit_cost' => 28000]]]), 'items.0.quantity'],
++            'negative cost' => [$this->validPayload(['items' => [['product_id' => $this->kopi->id, 'quantity' => 1, 'unit_cost' => -5]]]), 'items.0.unit_cost'],
++            'duplicate product' => [$this->validPayload(['items' => [
++                ['product_id' => $this->kopi->id, 'quantity' => 1, 'unit_cost' => 28000],
++                ['product_id' => $this->kopi->id, 'quantity' => 2, 'unit_cost' => 28000],
++            ]]), 'items.1.product_id'],
++            'bad date' => [$this->validPayload(['order_date' => 'not-a-date']), 'order_date'],
++        ];
++
++        foreach ($cases as [$payload, $field]) {
++            $this->actingAs($staff)->post('/purchase-orders', $payload)
++                ->assertSessionHasErrors([$field]);
++        }
++
++        $this->assertDatabaseCount('purchase_orders', 0);
++    }
++
++    public function test_staff_can_edit_and_delete_a_draft(): void
++    {
++        $staff = $this->userWithRole('staff');
++        $order = $this->makeOrder();
++
++        $this->actingAs($staff)->get("/purchase-orders/{$order->id}/edit")
++            ->assertOk()
++            ->assertInertia(fn (Assert $page) => $page
++                ->component('purchase-orders/edit')
++                ->where('purchaseOrder.code', 'PO-2026-001')
++                ->has('purchaseOrder.items', 1)
++                ->has('suppliers', 1)
++                ->has('products', 2)
++                ->etc());
++
++        $this->actingAs($staff)->put("/purchase-orders/{$order->id}", $this->validPayload([
++            'items' => [['product_id' => $this->teh->id, 'quantity' => 20, 'unit_cost' => 8500]],
++        ]))->assertRedirect("/purchase-orders/{$order->id}")->assertSessionHas('success');
++
++        $order->refresh();
++        $this->assertSame('PO-2026-001', $order->code); // code never changes on edit
++        $this->assertSame('170000.00', $order->total); // 20 * 8500
++        $this->assertSame(1, $order->items()->count());
++        $this->assertSame($this->teh->id, $order->items()->first()->product_id);
++
++        $this->actingAs($staff)->delete("/purchase-orders/{$order->id}")
++            ->assertRedirect('/purchase-orders')->assertSessionHas('success');
++        $this->assertDatabaseMissing('purchase_orders', ['id' => $order->id]);
++        $this->assertDatabaseCount('purchase_order_items', 0); // cascade
++    }
++
++    public function test_non_draft_orders_cannot_be_edited_or_deleted(): void
++    {
++        $staff = $this->userWithRole('staff');
++
++        foreach (['confirmed', 'completed', 'cancelled'] as $i => $status) {
++            $order = $this->makeOrder($status, sprintf('PO-2026-%03d', $i + 1));
++
++            $this->actingAs($staff)->get("/purchase-orders/{$order->id}/edit")
++                ->assertRedirect("/purchase-orders/{$order->id}")->assertSessionHas('error');
++
++            $this->actingAs($staff)->put("/purchase-orders/{$order->id}", $this->validPayload())
++                ->assertRedirect("/purchase-orders/{$order->id}")->assertSessionHas('error');
++
++            $this->actingAs($staff)->delete("/purchase-orders/{$order->id}")
++                ->assertRedirect("/purchase-orders/{$order->id}")->assertSessionHas('error');
++
++            $this->assertDatabaseHas('purchase_orders', ['id' => $order->id, 'status' => $status, 'total' => '280000.00']);
++        }
++    }
++
++    public function test_index_search_status_filter_and_show_page(): void
++    {
++        $staff = $this->userWithRole('staff');
++        $other = Supplier::create(['name' => 'CV Distribusi Timur']);
++        $draft = $this->makeOrder('draft', 'PO-2026-001');
++        $completed = PurchaseOrder::create([
++            'code' => 'PO-2026-002', 'supplier_id' => $other->id, 'order_date' => '2026-12-21',
++            'status' => 'completed', 'total' => 9000,
++        ]);
++        $completed->items()->create(['product_id' => $this->teh->id, 'quantity' => 1, 'unit_cost' => 9000]);
++
++        // Search by code and by supplier name.
++        $this->actingAs($staff)->get('/purchase-orders?search=PO-2026-002')
++            ->assertOk()
++            ->assertInertia(fn (Assert $page) => $page
++                ->component('purchase-orders/index')
++                ->has('purchaseOrders.data', 1)
++                ->where('purchaseOrders.data.0.code', 'PO-2026-002')
++                ->where('purchaseOrders.data.0.supplier.name', 'CV Distribusi Timur')
++                ->where('purchaseOrders.data.0.items_count', 1)
++                ->etc());
++
++        $this->actingAs($staff)->get('/purchase-orders?search=sumber+pangan')
++            ->assertInertia(fn (Assert $page) => $page
++                ->has('purchaseOrders.data', 1)
++                ->where('purchaseOrders.data.0.code', 'PO-2026-001')
++                ->etc());
++
++        // Status filter.
++        $this->actingAs($staff)->get('/purchase-orders?status=draft')
++            ->assertInertia(fn (Assert $page) => $page
++                ->has('purchaseOrders.data', 1)
++                ->where('purchaseOrders.data.0.status', 'draft')
++                ->where('filters.status', 'draft')
++                ->etc());
++
++        $this->actingAs($staff)->get("/purchase-orders/{$draft->id}")
++            ->assertOk()
++            ->assertInertia(fn (Assert $page) => $page
++                ->component('purchase-orders/show')
++                ->where('purchaseOrder.code', 'PO-2026-001')
++                ->where('purchaseOrder.supplier.name', 'PT Sumber Pangan')
++                ->where('purchaseOrder.items.0.product.sku', 'SKU-001')
++                ->where('canWrite', true)
++                ->etc());
++    }
++
++    public function test_viewer_can_read_but_writes_are_forbidden(): void
++    {
++        $viewer = $this->userWithRole('viewer');
++        $order = $this->makeOrder();
++
++        $this->actingAs($viewer)->get('/purchase-orders')
++            ->assertOk()
++            ->assertInertia(fn (Assert $page) => $page->where('canWrite', false)->etc());
++        $this->actingAs($viewer)->get("/purchase-orders/{$order->id}")->assertOk();
++
++        $this->actingAs($viewer)->get('/purchase-orders/create')->assertForbidden();
++        $this->actingAs($viewer)->post('/purchase-orders', $this->validPayload())->assertForbidden();
++        $this->actingAs($viewer)->get("/purchase-orders/{$order->id}/edit")->assertForbidden();
++        $this->actingAs($viewer)->put("/purchase-orders/{$order->id}", $this->validPayload())->assertForbidden();
++        $this->actingAs($viewer)->delete("/purchase-orders/{$order->id}")->assertForbidden();
++
++        $this->assertDatabaseCount('purchase_orders', 1);
++    }
++}

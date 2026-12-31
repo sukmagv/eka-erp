@@ -153,7 +153,7 @@ Mie Instan Goreng, Minimarket Cahaya, Kafe Senja…), prices in Rupiah,
 exactly two products below reorder level so the low-stock alert has something
 to show. Re-running the seeder is idempotent.
 
-## What's built so far (sessions 1–5)
+## What's built so far (sessions 1–6)
 
 - [x] Scaffold: Laravel + Inertia + React + Tailwind, MySQL, auth
 - [x] Roles (admin/staff/viewer) + read-only viewer enforcement
@@ -173,15 +173,19 @@ to show. Re-running the seeder is idempotent.
 - [x] Product detail: stock movement history with running balance,
       type filter, PO/SO reference codes, and manual stock adjustments
       (admin/staff only; adjustments cannot drive stock negative)
+- [x] Purchase orders (draft stage): search by code/supplier + status
+      filter, create/edit/delete drafts with dynamic line items (unit cost
+      defaults to the product's cost price), auto-generated `PO-YYYY-NNN`
+      codes, totals always computed server-side from the items; confirmed/
+      completed/cancelled orders are read-only and drafts do not move stock
 - [x] Seeders + demo accounts + tests
 
-Purchase Orders, Sales Orders and Invoices currently show clearly-marked
-placeholder pages — their tables, models and seed data already exist; the
-UI is the next sessions.
+Sales Orders and Invoices currently show clearly-marked placeholder
+pages — their tables, models and seed data already exist; the UI is the
+next sessions.
 
 ## Next build sessions
 
-6. Purchase orders: create with line items, totals
 7. Confirm PO → stock in + movement rows; cancel → reversal
 8. Sales orders: create with line items, totals
 9. Confirm SO → stock out, block overselling with a clear error
@@ -205,4 +209,4 @@ Scoping is a skill — v1 is one finished loop, not a half-built giant.
 5. Back to dashboard: numbers moved. "Everything is derived from
    stock_movements and payments — nothing is hardcoded."
 
-(Steps 2–4 arrive with sessions 6–10.)
+(Step 2's confirm arrives with session 7; steps 3–4 with sessions 8–10.)

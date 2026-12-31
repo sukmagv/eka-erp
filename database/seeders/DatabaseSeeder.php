@@ -128,6 +128,7 @@ class DatabaseSeeder extends Seeder
                 'code' => sprintf('PO-%d-%03d', $year, $n),
                 'supplier_id' => $suppliers[$supplierName]->id,
                 'status' => $status, 'total' => 0, 'created_by' => $admin->id,
+                'order_date' => $at->toDateString(),
                 'created_at' => $at, 'updated_at' => $at,
             ])->save();
             foreach ($items as $sku => $qty) {
