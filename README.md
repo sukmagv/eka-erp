@@ -153,7 +153,7 @@ Mie Instan Goreng, Minimarket Cahaya, Kafe Senja…), prices in Rupiah,
 exactly two products below reorder level so the low-stock alert has something
 to show. Re-running the seeder is idempotent.
 
-## What's built so far (sessions 1–6)
+## What's built so far (sessions 1–7)
 
 - [x] Scaffold: Laravel + Inertia + React + Tailwind, MySQL, auth
 - [x] Roles (admin/staff/viewer) + read-only viewer enforcement
@@ -173,11 +173,15 @@ to show. Re-running the seeder is idempotent.
 - [x] Product detail: stock movement history with running balance,
       type filter, PO/SO reference codes, and manual stock adjustments
       (admin/staff only; adjustments cannot drive stock negative)
-- [x] Purchase orders (draft stage): search by code/supplier + status
-      filter, create/edit/delete drafts with dynamic line items (unit cost
-      defaults to the product's cost price), auto-generated `PO-YYYY-NNN`
-      codes, totals always computed server-side from the items; confirmed/
-      completed/cancelled orders are read-only and drafts do not move stock
+- [x] Purchase orders: search by code/supplier + status filter,
+      create/edit/delete drafts with dynamic line items (unit cost defaults
+      to the product's cost price), auto-generated `PO-YYYY-NNN` codes,
+      totals always computed server-side from the items
+- [x] Purchase order lifecycle: confirming a draft receives stock (one
+      `in` movement per line item, in a transaction — double-confirm cannot
+      double-add), completing is status-only, cancelling a confirmed order
+      writes reversal movements and is blocked if it would drive stock
+      negative; non-draft orders are locked for editing
 - [x] Seeders + demo accounts + tests
 
 Sales Orders and Invoices currently show clearly-marked placeholder
@@ -186,7 +190,6 @@ next sessions.
 
 ## Next build sessions
 
-7. Confirm PO → stock in + movement rows; cancel → reversal
 8. Sales orders: create with line items, totals
 9. Confirm SO → stock out, block overselling with a clear error
 10. Invoices from sales orders; record payments; paid/partial/unpaid
@@ -209,4 +212,4 @@ Scoping is a skill — v1 is one finished loop, not a half-built giant.
 5. Back to dashboard: numbers moved. "Everything is derived from
    stock_movements and payments — nothing is hardcoded."
 
-(Step 2's confirm arrives with session 7; steps 3–4 with sessions 8–10.)
+(Step 2 works now; steps 3–4 arrive with sessions 8–10.)

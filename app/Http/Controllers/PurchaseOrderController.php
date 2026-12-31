@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Product;
 use App\Models\PurchaseOrder;
+use App\Models\StockMovement;
 use App\Models\Supplier;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
@@ -14,13 +15,16 @@ use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Purchase orders (session 6: draft stage).
+ * Purchase orders (sessions 6–7).
  *
- * Drafts can be created, edited and deleted. Confirming/cancelling a PO —
- * the part that moves stock — is session 7, so non-draft orders (the seeded
- * confirmed/completed ones) are read-only here. The total is always computed
- * server-side from the line items; any client-sent total/status/code is
- * ignored.
+ * Drafts can be created, edited and deleted, and move no stock. Confirming
+ * a draft writes one `in` stock_movement per line item (stock is derived
+ * from movements, never a column); completing a confirmed order changes
+ * only the status; cancelling a confirmed order writes reversal `out`
+ * movements. Every transition runs in a transaction with the PO row locked
+ * and the status re-checked inside the lock, so a double click or a second
+ * tab can never move stock twice. The total is always computed server-side
+ * from the line items; any client-sent total/status/code is ignored.
  */
 class PurchaseOrderController extends Controller
 {
@@ -67,7 +71,7 @@ class PurchaseOrderController extends Controller
         $purchaseOrder = $this->createWithGeneratedCode($request, $data);
 
         return redirect()->route('purchase-orders.show', $purchaseOrder)
-            ->with('success', "Purchase order {$purchaseOrder->code} created as draft. Stock moves when it is confirmed (session 7).");
+            ->with('success', "Purchase order {$purchaseOrder->code} created as draft. Stock moves when it is confirmed.");
     }
 
     public function show(Request $request, PurchaseOrder $purchaseOrder): Response
@@ -128,6 +132,115 @@ class PurchaseOrderController extends Controller
 
         return redirect()->route('purchase-orders.index')
             ->with('success', "Draft purchase order {$code} deleted.");
+    }
+
+    /**
+     * Confirm a draft: status → confirmed and stock comes in, one `in`
+     * movement per line item referencing this PO.
+     */
+    public function confirm(Request $request, PurchaseOrder $purchaseOrder): RedirectResponse
+    {
+        [$ok, $message] = DB::transaction(function () use ($request, $purchaseOrder) {
+            // Lock + re-read inside the transaction: a double click or a
+            // second tab sees the new status and cannot add stock twice.
+            $order = PurchaseOrder::whereKey($purchaseOrder->id)->lockForUpdate()->firstOrFail();
+
+            if ($order->status !== 'draft') {
+                return [false, "{$order->code} is already {$order->status} and cannot be confirmed again. No stock was moved."];
+            }
+
+            $order->load(['items', 'supplier:id,name']);
+            foreach ($order->items as $item) {
+                StockMovement::create([
+                    'product_id' => $item->product_id,
+                    'type' => 'in',
+                    'quantity' => $item->quantity,
+                    'reference_type' => 'purchase_order',
+                    'reference_id' => $order->id,
+                    'note' => "{$order->code} confirmed — {$order->supplier->name}",
+                    'created_by' => $request->user()->id,
+                ]);
+            }
+            $order->update(['status' => 'confirmed']);
+
+            return [true, "{$order->code} confirmed — stock received and movement rows logged."];
+        });
+
+        return redirect()->route('purchase-orders.show', $purchaseOrder)
+            ->with($ok ? 'success' : 'error', $message);
+    }
+
+    /** Complete a confirmed order: status only, stock already arrived. */
+    public function complete(PurchaseOrder $purchaseOrder): RedirectResponse
+    {
+        [$ok, $message] = DB::transaction(function () use ($purchaseOrder) {
+            $order = PurchaseOrder::whereKey($purchaseOrder->id)->lockForUpdate()->firstOrFail();
+
+            if ($order->status !== 'confirmed') {
+                return [false, "{$order->code} is {$order->status} and cannot be completed. Only confirmed purchase orders can be completed."];
+            }
+
+            $order->update(['status' => 'completed']);
+
+            return [true, "{$order->code} completed."];
+        });
+
+        return redirect()->route('purchase-orders.show', $purchaseOrder)
+            ->with($ok ? 'success' : 'error', $message);
+    }
+
+    /**
+     * Cancel a draft (no stock effect) or a confirmed order (reversal `out`
+     * movements). Blocked when reversing would drive any product negative —
+     * e.g. the received stock was already sold or adjusted away.
+     */
+    public function cancel(Request $request, PurchaseOrder $purchaseOrder): RedirectResponse
+    {
+        [$ok, $message] = DB::transaction(function () use ($request, $purchaseOrder) {
+            $order = PurchaseOrder::whereKey($purchaseOrder->id)->lockForUpdate()->firstOrFail();
+
+            if ($order->status === 'draft') {
+                $order->update(['status' => 'cancelled']);
+
+                return [true, "Draft {$order->code} cancelled. No stock had moved."];
+            }
+
+            if ($order->status !== 'confirmed') {
+                return [false, "{$order->code} is {$order->status} and cannot be cancelled."];
+            }
+
+            $order->load('items.product');
+            // Lock product rows (in id order) so a concurrent adjustment or
+            // order confirmation can't change stock mid-check.
+            Product::whereIn('id', $order->items->pluck('product_id'))
+                ->orderBy('id')->lockForUpdate()->get();
+
+            foreach ($order->items as $item) {
+                $currentStock = (int) $item->product->stockMovements()->sum('quantity');
+                if ($currentStock - $item->quantity < 0) {
+                    return [false, "Cannot cancel {$order->code}: reversing {$item->quantity} × {$item->product->name} "
+                        ."would drive its stock negative (current stock is {$currentStock}). Nothing was changed."];
+                }
+            }
+
+            foreach ($order->items as $item) {
+                StockMovement::create([
+                    'product_id' => $item->product_id,
+                    'type' => 'out',
+                    'quantity' => -$item->quantity,
+                    'reference_type' => 'purchase_order',
+                    'reference_id' => $order->id,
+                    'note' => "{$order->code} cancelled — stock reversal",
+                    'created_by' => $request->user()->id,
+                ]);
+            }
+            $order->update(['status' => 'cancelled']);
+
+            return [true, "{$order->code} cancelled — received stock reversed with movement rows."];
+        });
+
+        return redirect()->route('purchase-orders.show', $purchaseOrder)
+            ->with($ok ? 'success' : 'error', $message);
     }
 
     private function notDraftRedirect(PurchaseOrder $purchaseOrder, string $verb): RedirectResponse

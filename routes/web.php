@@ -41,6 +41,13 @@ Route::middleware(['auth'])->group(function () {
     // GET purchase-orders/create still wins over purchase-orders/{purchaseOrder}.
     Route::get('purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'show'])->name('purchase-orders.show');
 
+    // Purchase order lifecycle (session 7): confirm moves stock in, cancel
+    // reverses it, complete is status-only. Writes, so viewer gets 403.
+    foreach (['confirm', 'complete', 'cancel'] as $action) {
+        Route::post("purchase-orders/{purchaseOrder}/{$action}", [PurchaseOrderController::class, $action])
+            ->middleware('can.write')->name("purchase-orders.{$action}");
+    }
+
     // Tables/models exist; UI arrives in later build sessions (see README).
     foreach (['sales-orders', 'invoices'] as $section) {
         Route::get($section, fn () => app(PlaceholderController::class)($section))->name($section . '.index');

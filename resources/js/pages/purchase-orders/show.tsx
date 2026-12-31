@@ -3,7 +3,7 @@ import AppLayout from '@/layouts/app-layout';
 import { formatRupiah } from '@/lib/format';
 import { type SharedData } from '@/types';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { ArrowLeft, Pencil, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ban, CheckCircle2, PackageCheck, Pencil, Trash2 } from 'lucide-react';
 import StatusBadge, { formatOrderDate, type PurchaseOrderStatus } from './status-badge';
 
 interface Props {
@@ -29,10 +29,37 @@ interface Props {
 export default function PurchaseOrderShow({ purchaseOrder, canWrite }: Props) {
     const { flash } = usePage<SharedData>().props;
     const isDraft = purchaseOrder.status === 'draft';
+    const isConfirmed = purchaseOrder.status === 'confirmed';
+    const totalQty = purchaseOrder.items.reduce((sum, item) => sum + item.quantity, 0);
 
     const destroy = () => {
         if (confirm(`Delete draft ${purchaseOrder.code}? This cannot be undone.`)) {
             router.delete(`/purchase-orders/${purchaseOrder.id}`);
+        }
+    };
+
+    const confirmOrder = () => {
+        if (
+            confirm(
+                `Confirm ${purchaseOrder.code}? Stock will increase by ${totalQty} unit(s) across ${purchaseOrder.items.length} product(s), with movement rows logged. The order can no longer be edited.`,
+            )
+        ) {
+            router.post(`/purchase-orders/${purchaseOrder.id}/confirm`);
+        }
+    };
+
+    const completeOrder = () => {
+        if (confirm(`Complete ${purchaseOrder.code}? Stock already arrived at confirmation, so nothing moves — this just closes the order.`)) {
+            router.post(`/purchase-orders/${purchaseOrder.id}/complete`);
+        }
+    };
+
+    const cancelOrder = () => {
+        const message = isDraft
+            ? `Cancel draft ${purchaseOrder.code}? No stock has moved, so nothing else changes.`
+            : `Cancel ${purchaseOrder.code}? The received stock (${totalQty} unit(s)) will be reversed with movement rows. This is blocked if that stock is no longer available.`;
+        if (confirm(message)) {
+            router.post(`/purchase-orders/${purchaseOrder.id}/cancel`);
         }
     };
 
@@ -59,15 +86,30 @@ export default function PurchaseOrderShow({ purchaseOrder, canWrite }: Props) {
                             {purchaseOrder.creator && <> · Created by {purchaseOrder.creator.name}</>}
                         </p>
                     </div>
-                    {canWrite && isDraft && (
-                        <div className="flex gap-2">
-                            <Button variant="outline" asChild>
-                                <Link href={`/purchase-orders/${purchaseOrder.id}/edit`}>
-                                    <Pencil className="size-4" /> Edit draft
-                                </Link>
-                            </Button>
-                            <Button variant="outline" onClick={destroy}>
-                                <Trash2 className="size-4 text-red-600" /> Delete draft
+                    {canWrite && (isDraft || isConfirmed) && (
+                        <div className="flex flex-wrap gap-2">
+                            {isDraft && (
+                                <>
+                                    <Button onClick={confirmOrder}>
+                                        <PackageCheck className="size-4" /> Confirm order
+                                    </Button>
+                                    <Button variant="outline" asChild>
+                                        <Link href={`/purchase-orders/${purchaseOrder.id}/edit`}>
+                                            <Pencil className="size-4" /> Edit draft
+                                        </Link>
+                                    </Button>
+                                    <Button variant="outline" onClick={destroy}>
+                                        <Trash2 className="size-4 text-red-600" /> Delete draft
+                                    </Button>
+                                </>
+                            )}
+                            {isConfirmed && (
+                                <Button onClick={completeOrder}>
+                                    <CheckCircle2 className="size-4" /> Complete order
+                                </Button>
+                            )}
+                            <Button variant="outline" onClick={cancelOrder}>
+                                <Ban className="size-4 text-red-600" /> Cancel order
                             </Button>
                         </div>
                     )}
@@ -79,13 +121,19 @@ export default function PurchaseOrderShow({ purchaseOrder, canWrite }: Props) {
                 {flash.error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">{flash.error}</div>}
                 {isDraft && (
                     <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                        This order is a <strong>draft</strong> — no stock has moved yet. Confirming it (stock in + movement rows) arrives in session
-                        7.
+                        This order is a <strong>draft</strong> — no stock has moved yet. Confirming it receives the stock and logs movement rows;
+                        after that it can no longer be edited.
                     </div>
                 )}
-                {!isDraft && (
+                {isConfirmed && (
                     <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-                        This order is <strong>{purchaseOrder.status}</strong>, so it can no longer be edited or deleted.
+                        This order is <strong>confirmed</strong> — stock has been received, so it can no longer be edited or deleted. Complete it to
+                        close it, or cancel it to reverse the received stock.
+                    </div>
+                )}
+                {!isDraft && !isConfirmed && (
+                    <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+                        This order is <strong>{purchaseOrder.status}</strong>, so it can no longer be changed.
                     </div>
                 )}
 
