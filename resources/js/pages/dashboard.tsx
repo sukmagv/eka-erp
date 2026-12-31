@@ -161,7 +161,7 @@ export default function Dashboard({ stats, lowStock, revenueByMonth, recentSales
                                 {recentSalesOrders.map((o) => (
                                     <li key={o.id} className="flex items-center justify-between gap-2 py-3 text-sm">
                                         <span>
-                                            <span className="font-medium">{o.code}</span> · {o.customer}
+                                            <Link href={`/sales-orders/${o.id}`} className="font-medium hover:text-emerald-700 hover:underline">{o.code}</Link> · {o.customer}
                                             <span className="text-muted-foreground block capitalize">
                                                 {o.status} · {o.created_at}
                                             </span>

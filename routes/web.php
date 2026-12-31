@@ -5,6 +5,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\PlaceholderController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\PurchaseOrderController;
+use App\Http\Controllers\SalesOrderController;
 use App\Http\Controllers\SupplierController;
 use Illuminate\Support\Facades\Route;
 
@@ -20,6 +21,7 @@ Route::middleware(['auth'])->group(function () {
         'customers' => [CustomerController::class, 'customer'],
         'suppliers' => [SupplierController::class, 'supplier'],
         'purchase-orders' => [PurchaseOrderController::class, 'purchaseOrder'],
+        'sales-orders' => [SalesOrderController::class, 'salesOrder'],
     ] as $section => [$controller, $param]) {
         Route::get($section, [$controller, 'index'])->name($section . '.index');
         Route::middleware('can.write')->group(function () use ($section, $controller, $param) {
@@ -48,8 +50,12 @@ Route::middleware(['auth'])->group(function () {
             ->middleware('can.write')->name("purchase-orders.{$action}");
     }
 
+    // Sales order detail (session 8). Defined after the loop so
+    // GET sales-orders/create still wins over sales-orders/{salesOrder}.
+    Route::get('sales-orders/{salesOrder}', [SalesOrderController::class, 'show'])->name('sales-orders.show');
+
     // Tables/models exist; UI arrives in later build sessions (see README).
-    foreach (['sales-orders', 'invoices'] as $section) {
+    foreach (['invoices'] as $section) {
         Route::get($section, fn () => app(PlaceholderController::class)($section))->name($section . '.index');
     }
 });

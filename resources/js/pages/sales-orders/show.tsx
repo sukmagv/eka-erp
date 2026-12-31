@@ -1,0 +1,145 @@
+import { Button } from '@/components/ui/button';
+import AppLayout from '@/layouts/app-layout';
+import { formatRupiah } from '@/lib/format';
+import { type SharedData } from '@/types';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { ArrowLeft, Pencil, Trash2 } from 'lucide-react';
+import StatusBadge, { formatOrderDate, type SalesOrderStatus } from './status-badge';
+
+interface Props {
+    salesOrder: {
+        id: number;
+        code: string;
+        order_date: string | null;
+        status: SalesOrderStatus;
+        total: string;
+        notes: string | null;
+        customer: { id: number; name: string; email: string | null; phone: string | null } | null;
+        creator: { id: number; name: string } | null;
+        items: {
+            id: number;
+            quantity: number;
+            unit_price: string;
+            product: { id: number; sku: string; name: string } | null;
+        }[];
+    };
+    canWrite: boolean;
+}
+
+export default function SalesOrderShow({ salesOrder, canWrite }: Props) {
+    const { flash } = usePage<SharedData>().props;
+    const isDraft = salesOrder.status === 'draft';
+
+    const destroy = () => {
+        if (confirm(`Delete draft ${salesOrder.code}? This cannot be undone.`)) {
+            router.delete(`/sales-orders/${salesOrder.id}`);
+        }
+    };
+
+
+
+
+    return (
+        <AppLayout
+            breadcrumbs={[
+                { title: 'Sales Orders', href: '/sales-orders' },
+                { title: salesOrder.code, href: `/sales-orders/${salesOrder.id}` },
+            ]}
+        >
+            <Head title={`${salesOrder.code} — Sales Order`} />
+            <div className="flex flex-1 flex-col gap-4 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <Link href="/sales-orders" className="text-muted-foreground inline-flex items-center gap-1 text-sm hover:underline">
+                            <ArrowLeft className="size-4" /> Back to sales orders
+                        </Link>
+                        <h1 className="mt-1 flex flex-wrap items-center gap-2 text-2xl font-bold tracking-tight">
+                            <span className="font-mono">{salesOrder.code}</span>
+                            <StatusBadge status={salesOrder.status} />
+                        </h1>
+                        <p className="text-muted-foreground text-sm">
+                            {salesOrder.customer?.name ?? 'No customer'} · Ordered {formatOrderDate(salesOrder.order_date)}
+                            {salesOrder.creator && <> · Created by {salesOrder.creator.name}</>}
+                        </p>
+                    </div>
+                    {canWrite && isDraft && (
+                        <div className="flex flex-wrap gap-2">
+                            <Button variant="outline" asChild>
+                                <Link href={`/sales-orders/${salesOrder.id}/edit`}>
+                                    <Pencil className="size-4" /> Edit draft
+                                </Link>
+                            </Button>
+                            <Button variant="outline" onClick={destroy}>
+                                <Trash2 className="size-4 text-red-600" /> Delete draft
+                            </Button>
+                        </div>
+                    )}
+                </div>
+
+                {flash.success && (
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{flash.success}</div>
+                )}
+                {flash.error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">{flash.error}</div>}
+                {isDraft && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                        This order is a <strong>draft</strong> — no stock has moved yet. Confirming it (stock out, with oversell protection) arrives
+                        in session 9; until then it can still be edited or deleted.
+                    </div>
+                )}
+                {!isDraft && (
+                    <div className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+                        This order is <strong>{salesOrder.status}</strong>, so it can no longer be edited or deleted.
+                    </div>
+                )}
+
+                <div className="overflow-x-auto rounded-xl border bg-white shadow-sm dark:bg-neutral-900">
+                    <table className="w-full text-sm">
+                        <thead>
+                            <tr className="border-b bg-neutral-50 text-left dark:bg-neutral-800">
+                                <th className="px-4 py-3 font-semibold">SKU</th>
+                                <th className="px-4 py-3 font-semibold">Product</th>
+                                <th className="px-4 py-3 text-right font-semibold">Qty</th>
+                                <th className="px-4 py-3 text-right font-semibold">Unit price</th>
+                                <th className="px-4 py-3 text-right font-semibold">Subtotal</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y">
+                            {salesOrder.items.map((item) => (
+                                <tr key={item.id}>
+                                    <td className="px-4 py-3 font-mono text-xs">{item.product?.sku ?? '—'}</td>
+                                    <td className="px-4 py-3 font-medium">
+                                        {item.product ? (
+                                            <Link href={`/products/${item.product.id}`} className="hover:text-emerald-700 hover:underline">
+                                                {item.product.name}
+                                            </Link>
+                                        ) : (
+                                            'Deleted product'
+                                        )}
+                                    </td>
+                                    <td className="px-4 py-3 text-right">{item.quantity}</td>
+                                    <td className="px-4 py-3 text-right">{formatRupiah(item.unit_price)}</td>
+                                    <td className="px-4 py-3 text-right font-semibold">{formatRupiah(item.quantity * Number(item.unit_price))}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                        <tfoot>
+                            <tr className="border-t bg-neutral-50 dark:bg-neutral-800">
+                                <td colSpan={4} className="px-4 py-3 text-right font-semibold">
+                                    Total
+                                </td>
+                                <td className="px-4 py-3 text-right font-bold">{formatRupiah(salesOrder.total)}</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+
+                {salesOrder.notes && (
+                    <div className="max-w-3xl rounded-xl border bg-white p-4 shadow-sm dark:bg-neutral-900">
+                        <h2 className="text-sm font-semibold">Notes</h2>
+                        <p className="text-muted-foreground mt-1 text-sm whitespace-pre-line">{salesOrder.notes}</p>
+                    </div>
+                )}
+            </div>
+        </AppLayout>
+    );
+}
