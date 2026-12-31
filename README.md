@@ -153,7 +153,7 @@ Mie Instan Goreng, Minimarket Cahaya, Kafe Senja…), prices in Rupiah,
 exactly two products below reorder level so the low-stock alert has something
 to show. Re-running the seeder is idempotent.
 
-## What's built so far (sessions 1–10)
+## What's built so far (sessions 1–11)
 
 - [x] Scaffold: Laravel + Inertia + React + Tailwind, MySQL, auth
 - [x] Roles (admin/staff/viewer) + read-only viewer enforcement
@@ -199,6 +199,14 @@ to show. Re-running the seeder is idempotent.
       overpayment refused inside a locked transaction, and payment
       status (unpaid/partial/paid) plus overdue derived from payments —
       an invoiced order can no longer be cancelled
+- [x] CSV export on every list (products, customers, suppliers,
+      purchase/sales orders, invoices): respects the current
+      search/status filters, streams with a UTF-8 BOM so Excel opens
+      it cleanly, plain numbers for money, dated filename — read-only,
+      so the viewer role may export too
+- [x] Dashboard polish: receivables outstanding and overdue-invoice
+      count derived from invoices/payments, top products by quantity
+      sold, recent payments, and every stat card links to its list
 - [x] Seeders + demo accounts + tests
 
 **The core loop is complete:** purchase order → stock in → sales order
@@ -207,10 +215,8 @@ every number derived from `stock_movements` and `payments`.
 
 ## Next build sessions
 
-11. Dashboard polish (chart, filters)
-12. CSV export + polish pass (empty states, loading, error messages)
-13. Seeder: expand to a fuller 3 months of orders
-14. README screenshots + architecture notes; deploy; demo login on login page
+12. Seeder: expand to a fuller 3 months of orders
+13. README screenshots + architecture notes; deploy; demo login on login page
 
 ## Roadmap (explicitly NOT in v1)
 

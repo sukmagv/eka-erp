@@ -2,6 +2,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Customer;
+use App\Support\CsvExport;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -13,16 +15,7 @@ class CustomerController extends Controller
     {
         $search = trim((string) $request->query('search', ''));
 
-        $customers = Customer::query()
-            ->withCount('salesOrders')
-            ->when($search !== '', function ($q) use ($search) {
-                $q->where(function ($q) use ($search) {
-                    $q->where('name', 'like', "%{$search}%")
-                      ->orWhere('email', 'like', "%{$search}%")
-                      ->orWhere('phone', 'like', "%{$search}%");
-                });
-            })
-            ->orderBy('name')
+        $customers = $this->filteredQuery($search)
             ->paginate(10)
             ->withQueryString();
 
@@ -31,6 +24,33 @@ class CustomerController extends Controller
             'filters' => ['search' => $search],
             'canWrite' => $request->user()->role !== 'viewer',
         ]);
+    }
+
+    /** CSV export of the filtered list. Read-only, so viewer may export too. */
+    public function export(Request $request)
+    {
+        $search = trim((string) $request->query('search', ''));
+
+        return CsvExport::download(
+            'customers',
+            ['Name', 'Email', 'Phone', 'Address', 'Sales orders'],
+            $this->filteredQuery($search),
+            fn (Customer $c) => [$c->name, $c->email, $c->phone, $c->address, $c->sales_orders_count],
+        );
+    }
+
+    private function filteredQuery(string $search): Builder
+    {
+        return Customer::query()
+            ->withCount('salesOrders')
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(function ($q) use ($search) {
+                    $q->where('name', 'like', "%{$search}%")
+                      ->orWhere('email', 'like', "%{$search}%")
+                      ->orWhere('phone', 'like', "%{$search}%");
+                });
+            })
+            ->orderBy('name');
     }
 
     public function create(): Response

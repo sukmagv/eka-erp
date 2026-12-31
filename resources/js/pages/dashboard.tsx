@@ -9,9 +9,12 @@ const breadcrumbs: BreadcrumbItem[] = [{ title: 'Dashboard', href: '/dashboard' 
 interface Props {
     stats: {
         revenue_this_month: number;
+        revenue_last_month: number;
         revenue_change_percent: number | null;
         open_orders: number;
         unpaid_invoices: number;
+        overdue_invoices: number;
+        receivables_outstanding: number;
         inventory_value: number;
         active_products: number;
         low_stock_count: number;
@@ -26,6 +29,16 @@ interface Props {
         total: number;
         payment_status: string | null;
         created_at: string | null;
+    }[];
+    topProducts: { id: number; sku: string; name: string; quantity_sold: number; revenue: number }[];
+    recentPayments: {
+        id: number;
+        invoice_id: number;
+        invoice_code: string | null;
+        customer: string | null;
+        amount: number;
+        method: string;
+        paid_at: string | null;
     }[];
     recentMovements: {
         id: number;
@@ -45,7 +58,7 @@ function paymentBadge(status: string | null) {
     return <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-600">Draft</span>;
 }
 
-export default function Dashboard({ stats, lowStock, revenueByMonth, recentSalesOrders, recentMovements }: Props) {
+export default function Dashboard({ stats, lowStock, revenueByMonth, recentSalesOrders, recentMovements, topProducts, recentPayments }: Props) {
     const { auth } = usePage<SharedData>().props;
     const maxRevenue = Math.max(...revenueByMonth.map((m) => m.total), 1);
 
@@ -56,22 +69,36 @@ export default function Dashboard({ stats, lowStock, revenueByMonth, recentSales
             detail:
                 stats.revenue_change_percent === null
                     ? 'Dari pembayaran (payments)'
-                    : `${stats.revenue_change_percent >= 0 ? '▲' : '▼'} ${Math.abs(stats.revenue_change_percent)}% dari bulan lalu`,
+                    : `${stats.revenue_change_percent >= 0 ? '▲' : '▼'} ${Math.abs(stats.revenue_change_percent)}% dari bulan lalu (${formatRupiah(stats.revenue_last_month)})`,
+            href: '/invoices?status=paid',
+        },
+        {
+            label: 'Piutang belum tertagih',
+            value: formatRupiah(stats.receivables_outstanding),
+            detail:
+                stats.overdue_invoices > 0
+                    ? `${stats.unpaid_invoices} invoice belum lunas · ${stats.overdue_invoices} lewat jatuh tempo`
+                    : `${stats.unpaid_invoices} invoice belum lunas`,
+            href: '/invoices?status=partial',
+            warn: stats.overdue_invoices > 0,
         },
         {
             label: 'Sales order terbuka',
             value: String(stats.open_orders),
-            detail: `${stats.unpaid_invoices} invoice belum lunas`,
+            detail: 'Draft + terkonfirmasi',
+            href: '/sales-orders?status=confirmed',
         },
         {
             label: 'Nilai inventori',
             value: formatRupiah(stats.inventory_value),
             detail: `${stats.active_products} produk aktif · stok × harga modal`,
+            href: '/products',
         },
         {
             label: 'Stok menipis',
             value: `${stats.low_stock_count} produk`,
             detail: stats.low_stock_count > 0 ? 'Perlu purchase order' : 'Semua stok aman',
+            href: '/products',
             warn: stats.low_stock_count > 0,
         },
     ];
@@ -90,13 +117,17 @@ export default function Dashboard({ stats, lowStock, revenueByMonth, recentSales
                     <span className="rounded-full border px-3 py-1 text-sm capitalize">{auth.user.role}</span>
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
                     {cards.map((card) => (
-                        <div key={card.label} className="rounded-xl border bg-white p-5 shadow-sm dark:bg-neutral-900">
+                        <Link
+                            key={card.label}
+                            href={card.href}
+                            className="rounded-xl border bg-white p-5 shadow-sm transition hover:border-emerald-300 hover:shadow dark:bg-neutral-900"
+                        >
                             <p className="text-xs font-bold tracking-wide text-neutral-500 uppercase">{card.label}</p>
-                            <p className={`mt-2 text-2xl font-extrabold ${card.warn ? 'text-amber-600' : ''}`}>{card.value}</p>
+                            <p className={`mt-2 text-xl font-extrabold break-words xl:text-2xl ${card.warn ? 'text-amber-600' : ''}`}>{card.value}</p>
                             <p className={`mt-1 text-sm ${card.warn ? 'text-amber-600' : 'text-emerald-700'}`}>{card.detail}</p>
-                        </div>
+                        </Link>
                     ))}
                 </div>
 
@@ -147,6 +178,60 @@ export default function Dashboard({ stats, lowStock, revenueByMonth, recentSales
                         )}
                         <Link href="/products" className="mt-3 inline-block text-sm font-medium text-emerald-700 hover:underline">
                             Lihat semua produk →
+                        </Link>
+                    </div>
+                </div>
+
+                <div className="grid gap-4 xl:grid-cols-2">
+                    <div className="rounded-xl border bg-white p-5 shadow-sm dark:bg-neutral-900">
+                        <h2 className="mb-3 font-semibold">Produk terlaris</h2>
+                        {topProducts.length === 0 ? (
+                            <p className="text-muted-foreground text-sm">Belum ada penjualan terkonfirmasi.</p>
+                        ) : (
+                            <ul className="divide-y">
+                                {topProducts.map((product, i) => (
+                                    <li key={product.id} className="flex items-center justify-between gap-2 py-3 text-sm">
+                                        <span>
+                                            <span className="text-muted-foreground mr-2 font-semibold">{i + 1}.</span>
+                                            <Link href={`/products/${product.id}`} className="font-medium hover:text-emerald-700 hover:underline">
+                                                {product.name}
+                                            </Link>
+                                            <span className="text-muted-foreground block">{product.sku}</span>
+                                        </span>
+                                        <span className="text-right">
+                                            <span className="font-bold">{product.quantity_sold} terjual</span>
+                                            <span className="text-muted-foreground block">{formatRupiah(product.revenue)}</span>
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </div>
+
+                    <div className="rounded-xl border bg-white p-5 shadow-sm dark:bg-neutral-900">
+                        <h2 className="mb-3 font-semibold">Pembayaran terakhir</h2>
+                        {recentPayments.length === 0 ? (
+                            <p className="text-muted-foreground text-sm">Belum ada pembayaran tercatat.</p>
+                        ) : (
+                            <ul className="divide-y">
+                                {recentPayments.map((payment) => (
+                                    <li key={payment.id} className="flex items-center justify-between gap-2 py-3 text-sm">
+                                        <span>
+                                            <Link href={`/invoices/${payment.invoice_id}`} className="font-medium hover:text-emerald-700 hover:underline">
+                                                {payment.invoice_code}
+                                            </Link>{' '}
+                                            · {payment.customer}
+                                            <span className="text-muted-foreground block capitalize">
+                                                {payment.method} · {payment.paid_at}
+                                            </span>
+                                        </span>
+                                        <span className="font-bold text-emerald-700">{formatRupiah(payment.amount)}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                        <Link href="/invoices" className="mt-3 inline-block text-sm font-medium text-emerald-700 hover:underline">
+                            Lihat semua invoice →
                         </Link>
                     </div>
                 </div>

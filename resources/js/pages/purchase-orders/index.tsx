@@ -1,3 +1,4 @@
+import ExportCsvButton from '@/components/erp/export-csv-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import AppLayout from '@/layouts/app-layout';
@@ -59,16 +60,19 @@ export default function PurchaseOrdersIndex({ purchaseOrders, filters, statuses,
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight">Purchase Orders</h1>
                         <p className="text-muted-foreground text-sm">
-                            Drafts can be edited or deleted. Confirming an order (stock in) arrives in session 7.
+                            Drafts can be edited or deleted. Confirming an order receives stock into the ledger; cancelling a confirmed order reverses it.
                         </p>
                     </div>
-                    {canWrite && (
-                        <Button asChild>
-                            <Link href="/purchase-orders/create">
-                                <Plus className="size-4" /> New purchase order
-                            </Link>
-                        </Button>
-                    )}
+                    <div className="flex gap-2">
+                        <ExportCsvButton basePath="/purchase-orders" filters={{ search: filters.search, status: filters.status }} />
+                        {canWrite && (
+                            <Button asChild>
+                                <Link href="/purchase-orders/create">
+                                    <Plus className="size-4" /> New purchase order
+                                </Link>
+                            </Button>
+                        )}
+                    </div>
                 </div>
 
                 {flash.success && (

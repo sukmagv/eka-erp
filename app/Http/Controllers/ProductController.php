@@ -6,6 +6,8 @@ use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\SalesOrder;
 use App\Models\StockMovement;
+use App\Support\CsvExport;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +22,37 @@ class ProductController extends Controller
     {
         $search = trim((string) $request->query('search', ''));
 
-        $products = Product::query()
+        $products = $this->filteredQuery($search)
+            ->paginate(10)
+            ->withQueryString();
+
+        return Inertia::render('products/index', [
+            'products' => $products,
+            'filters' => ['search' => $search],
+            'canWrite' => $request->user()->role !== 'viewer',
+        ]);
+    }
+
+    /** CSV export of the filtered list. Read-only, so viewer may export too. */
+    public function export(Request $request)
+    {
+        $search = trim((string) $request->query('search', ''));
+
+        return CsvExport::download(
+            'products',
+            ['SKU', 'Product', 'Category', 'Cost price', 'Selling price', 'Current stock', 'Reorder level', 'Low stock'],
+            $this->filteredQuery($search),
+            fn (Product $p) => [
+                $p->sku, $p->name, $p->category?->name,
+                CsvExport::money($p->cost_price), CsvExport::money($p->selling_price),
+                $p->current_stock, $p->reorder_level, $p->is_low_stock ? 'yes' : 'no',
+            ],
+        );
+    }
+
+    private function filteredQuery(string $search): Builder
+    {
+        return Product::query()
             ->with('category')
             ->withCurrentStock()
             ->when($search !== '', function ($q) use ($search) {
@@ -30,15 +62,7 @@ class ProductController extends Controller
                       ->orWhereHas('category', fn ($c) => $c->where('name', 'like', "%{$search}%"));
                 });
             })
-            ->orderBy('name')
-            ->paginate(10)
-            ->withQueryString();
-
-        return Inertia::render('products/index', [
-            'products' => $products,
-            'filters' => ['search' => $search],
-            'canWrite' => $request->user()->role !== 'viewer',
-        ]);
+            ->orderBy('name');
     }
 
     public function create(Request $request): Response

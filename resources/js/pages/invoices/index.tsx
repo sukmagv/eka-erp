@@ -1,3 +1,4 @@
+import ExportCsvButton from '@/components/erp/export-csv-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import AppLayout from '@/layouts/app-layout';
@@ -56,12 +57,15 @@ export default function InvoicesIndex({ invoices, filters, statuses, canWrite }:
         <AppLayout breadcrumbs={[{ title: 'Invoices', href: '/invoices' }]}>
             <Head title="Invoices" />
             <div className="flex flex-1 flex-col gap-4 p-4">
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight">Invoices</h1>
-                    <p className="text-muted-foreground text-sm">
-                        Generated from confirmed or completed sales orders. Payment status is derived from recorded payments — unpaid, partial, or
-                        paid — never typed in by hand.
-                    </p>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h1 className="text-2xl font-bold tracking-tight">Invoices</h1>
+                        <p className="text-muted-foreground text-sm">
+                            Generated from confirmed or completed sales orders. Payment status is derived from recorded payments — unpaid, partial, or
+                            paid — never typed in by hand.
+                        </p>
+                    </div>
+                    <ExportCsvButton basePath="/invoices" filters={{ search: filters.search, status: filters.status }} />
                 </div>
 
                 {flash.success && (

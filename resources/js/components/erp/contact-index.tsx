@@ -1,3 +1,4 @@
+import ExportCsvButton from '@/components/erp/export-csv-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import AppLayout from '@/layouts/app-layout';
@@ -63,13 +64,16 @@ export default function ContactIndex({ title, singular, basePath, ordersLabel, c
                             {title} with existing orders cannot be deleted — the order history stays intact.
                         </p>
                     </div>
-                    {canWrite && (
-                        <Button asChild>
-                            <Link href={`${basePath}/create`}>
-                                <Plus className="size-4" /> New {singular}
-                            </Link>
-                        </Button>
-                    )}
+                    <div className="flex gap-2">
+                        <ExportCsvButton basePath={basePath} filters={{ search: filters.search }} />
+                        {canWrite && (
+                            <Button asChild>
+                                <Link href={`${basePath}/create`}>
+                                    <Plus className="size-4" /> New {singular}
+                                </Link>
+                            </Button>
+                        )}
+                    </div>
                 </div>
 
                 {flash.success && (

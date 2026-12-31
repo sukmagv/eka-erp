@@ -6,6 +6,8 @@ use App\Models\Customer;
 use App\Models\Product;
 use App\Models\SalesOrder;
 use App\Models\StockMovement;
+use App\Support\CsvExport;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -40,7 +42,41 @@ class SalesOrderController extends Controller
             $status = '';
         }
 
-        $salesOrders = SalesOrder::query()
+        $salesOrders = $this->filteredQuery($search, $status)
+            ->paginate(10)
+            ->withQueryString();
+
+        return Inertia::render('sales-orders/index', [
+            'salesOrders' => $salesOrders,
+            'filters' => ['search' => $search, 'status' => $status],
+            'statuses' => SalesOrder::STATUSES,
+            'canWrite' => $request->user()->role !== 'viewer',
+        ]);
+    }
+
+    /** CSV export of the filtered list. Read-only, so viewer may export too. */
+    public function export(Request $request)
+    {
+        $search = trim((string) $request->query('search', ''));
+        $status = (string) $request->query('status', '');
+        if (! in_array($status, SalesOrder::STATUSES, true)) {
+            $status = '';
+        }
+
+        return CsvExport::download(
+            'sales-orders',
+            ['Code', 'Order date', 'Customer', 'Status', 'Items', 'Total', 'Notes'],
+            $this->filteredQuery($search, $status),
+            fn (SalesOrder $o) => [
+                $o->code, $o->order_date?->toDateString(), $o->customer?->name,
+                $o->status, $o->items_count, CsvExport::money($o->total), $o->notes,
+            ],
+        );
+    }
+
+    private function filteredQuery(string $search, string $status): Builder
+    {
+        return SalesOrder::query()
             ->with('customer:id,name')
             ->withCount('items')
             ->when($search !== '', function ($q) use ($search) {
@@ -51,16 +87,7 @@ class SalesOrderController extends Controller
             })
             ->when($status !== '', fn ($q) => $q->where('status', $status))
             ->orderByDesc('order_date')
-            ->orderByDesc('id')
-            ->paginate(10)
-            ->withQueryString();
-
-        return Inertia::render('sales-orders/index', [
-            'salesOrders' => $salesOrders,
-            'filters' => ['search' => $search, 'status' => $status],
-            'statuses' => SalesOrder::STATUSES,
-            'canWrite' => $request->user()->role !== 'viewer',
-        ]);
+            ->orderByDesc('id');
     }
 
     public function create(): Response

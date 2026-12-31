@@ -1,3 +1,4 @@
+import ExportCsvButton from '@/components/erp/export-csv-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatRupiah } from '@/lib/format';
@@ -55,13 +56,16 @@ export default function ProductsIndex({ products, filters, canWrite }: Props) {
                         <h1 className="text-2xl font-bold tracking-tight">Products</h1>
                         <p className="text-muted-foreground text-sm">Stock is derived from stock_movements — never edited directly.</p>
                     </div>
-                    {canWrite && (
-                        <Button asChild>
-                            <Link href="/products/create">
-                                <Plus className="size-4" /> New product
-                            </Link>
-                        </Button>
-                    )}
+                    <div className="flex gap-2">
+                        <ExportCsvButton basePath="/products" filters={{ search: filters.search }} />
+                        {canWrite && (
+                            <Button asChild>
+                                <Link href="/products/create">
+                                    <Plus className="size-4" /> New product
+                                </Link>
+                            </Button>
+                        )}
+                    </div>
                 </div>
 
                 {flash.success && (

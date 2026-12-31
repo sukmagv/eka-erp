@@ -235,7 +235,7 @@ export default function PurchaseOrderForm({ suppliers, products, purchaseOrder }
             <p className="text-muted-foreground text-sm">
                 {isEdit
                     ? 'Saving keeps this order as a draft — stock does not move yet.'
-                    : 'The order is saved as a draft with an auto-generated code (PO-YYYY-NNN). Stock moves only when it is confirmed (session 7).'}
+                    : 'The order is saved as a draft with an auto-generated code (PO-YYYY-NNN). Stock moves only when it is confirmed.'}
             </p>
 
             <div className="flex gap-2">

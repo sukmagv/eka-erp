@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\SalesOrder;
+use App\Support\CsvExport;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -38,7 +40,44 @@ class InvoiceController extends Controller
             $status = '';
         }
 
-        $invoices = Invoice::query()
+        $invoices = $this->filteredQuery($search, $status)
+            ->paginate(10)
+            ->withQueryString();
+
+        return Inertia::render('invoices/index', [
+            'invoices' => $invoices,
+            'filters' => ['search' => $search, 'status' => $status],
+            'statuses' => self::PAYMENT_STATUSES,
+            'canWrite' => $request->user()->role !== 'viewer',
+        ]);
+    }
+
+    /** CSV export of the filtered list. Read-only, so viewer may export too. */
+    public function export(Request $request)
+    {
+        $search = trim((string) $request->query('search', ''));
+        $status = (string) $request->query('status', '');
+        if (! in_array($status, self::PAYMENT_STATUSES, true)) {
+            $status = '';
+        }
+
+        return CsvExport::download(
+            'invoices',
+            ['Invoice', 'Sales order', 'Customer', 'Issued', 'Due date', 'Total', 'Paid', 'Remaining', 'Payment status', 'Overdue'],
+            $this->filteredQuery($search, $status),
+            fn (Invoice $i) => [
+                $i->code, $i->salesOrder?->code, $i->salesOrder?->customer?->name,
+                $i->created_at?->toDateString(), $i->due_date?->toDateString(),
+                CsvExport::money($i->total), CsvExport::money($i->amount_paid),
+                CsvExport::money($i->amount_remaining), $i->payment_status,
+                $i->is_overdue ? 'yes' : 'no',
+            ],
+        );
+    }
+
+    private function filteredQuery(string $search, string $status): Builder
+    {
+        return Invoice::query()
             ->with(['salesOrder:id,code,customer_id', 'salesOrder.customer:id,name', 'payments'])
             ->withSum('payments', 'amount')
             ->when($search !== '', function ($q) use ($search) {
@@ -57,16 +96,7 @@ class InvoiceController extends Controller
                 ->whereRaw('(select coalesce(sum(amount), 0) from payments where payments.invoice_id = invoices.id) < invoices.total'))
             ->when($status === 'paid', fn ($q) => $q
                 ->whereRaw('(select coalesce(sum(amount), 0) from payments where payments.invoice_id = invoices.id) >= invoices.total'))
-            ->orderByDesc('id')
-            ->paginate(10)
-            ->withQueryString();
-
-        return Inertia::render('invoices/index', [
-            'invoices' => $invoices,
-            'filters' => ['search' => $search, 'status' => $status],
-            'statuses' => self::PAYMENT_STATUSES,
-            'canWrite' => $request->user()->role !== 'viewer',
-        ]);
+            ->orderByDesc('id');
     }
 
     public function show(Request $request, Invoice $invoice): Response

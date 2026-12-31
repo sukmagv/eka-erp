@@ -24,6 +24,9 @@ Route::middleware(['auth'])->group(function () {
         'sales-orders' => [SalesOrderController::class, 'salesOrder'],
     ] as $section => [$controller, $param]) {
         Route::get($section, [$controller, 'index'])->name($section . '.index');
+        // CSV export (session 11): read-only, so viewer may export too.
+        // Defined before {param} show routes so "export" is not an id.
+        Route::get($section . '/export', [$controller, 'export'])->name($section . '.export');
         Route::middleware('can.write')->group(function () use ($section, $controller, $param) {
             Route::get("{$section}/create", [$controller, 'create'])->name($section . '.create');
             Route::post($section, [$controller, 'store'])->name($section . '.store');
@@ -66,6 +69,7 @@ Route::middleware(['auth'])->group(function () {
     // delete of invoices themselves — generate + record payment are the
     // only writes, so viewer gets 403 on both.
     Route::get('invoices', [InvoiceController::class, 'index'])->name('invoices.index');
+    Route::get('invoices/export', [InvoiceController::class, 'export'])->name('invoices.export');
     Route::get('invoices/{invoice}', [InvoiceController::class, 'show'])->name('invoices.show');
     Route::post('sales-orders/{salesOrder}/invoice', [InvoiceController::class, 'generate'])
         ->middleware('can.write')->name('sales-orders.invoice.generate');

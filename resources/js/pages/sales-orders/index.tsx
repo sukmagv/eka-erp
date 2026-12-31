@@ -1,3 +1,4 @@
+import ExportCsvButton from '@/components/erp/export-csv-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import AppLayout from '@/layouts/app-layout';
@@ -62,13 +63,16 @@ export default function SalesOrdersIndex({ salesOrders, filters, statuses, canWr
                             Drafts can be edited or deleted. Confirming an order issues stock and is blocked if any product does not have enough.
                         </p>
                     </div>
-                    {canWrite && (
-                        <Button asChild>
-                            <Link href="/sales-orders/create">
-                                <Plus className="size-4" /> New sales order
-                            </Link>
-                        </Button>
-                    )}
+                    <div className="flex gap-2">
+                        <ExportCsvButton basePath="/sales-orders" filters={{ search: filters.search, status: filters.status }} />
+                        {canWrite && (
+                            <Button asChild>
+                                <Link href="/sales-orders/create">
+                                    <Plus className="size-4" /> New sales order
+                                </Link>
+                            </Button>
+                        )}
+                    </div>
                 </div>
 
                 {flash.success && (
